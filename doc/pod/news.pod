@@ -746,6 +746,12 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+A new I<tlsloglevel> parameter in F<inn.conf> permits enabling the logging
+of TLS/SSL connections by B<nnrpd> for debugging purposes.  It previously
+required changing an internal variable and rebuilding INN.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
