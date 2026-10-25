@@ -221,6 +221,17 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+B<innd> no longer forces S<24 KB> socket buffers on the connections of its
+incoming peers, and B<innxbatch> no longer does on its connection to the
+remote server.  The operating system defaults are now used, which lets
+Linux and other systems with automatic tuning grow the buffers on fast or
+distant links; a fixed SO_RCVBUF disables this tuning on Linux and limited
+each incoming feed to a TCP window of about S<48 KB>.  New I<peerrcvbufsize>
+and I<peersndbufsize> parameters in F<inn.conf> set fixed sizes instead.
+Set both of them to C<24576> to keep the previous behaviour.
+
 =back
 
 =head1 Upgrading to 2.7.5
