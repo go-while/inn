@@ -746,6 +746,14 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+Variables used in the value of another variable in F<newsfeeds> are now
+expanded by B<innd>.  They were previously kept as is, so a pattern like
+C<@$LOCALGROUPS> in a variable did not exclude the groups of
+C<$LOCALGROUPS> from the feeds using that variable.  The value of a
+variable and an entry are now limited to S<1 MB> once expanded.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
