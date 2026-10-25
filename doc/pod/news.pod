@@ -746,6 +746,12 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+When the I<timer> parameter in F<inn.conf> is set, B<nnrpd> now also
+collects the idle time of readers using TLS.  It was only counted until
+the TLS negotiation.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
