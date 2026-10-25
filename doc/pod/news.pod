@@ -746,6 +746,14 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+The Perl and Python filters of B<innd> now get the whole header of the
+article in the new C<__HEAD__> key of C<%hdr> (Perl) or of the article
+dictionary (Python), so that they can also look at header fields that
+B<innd> does not know, in the order received.  Thanks to Russ Allbery for
+the suggestion.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)

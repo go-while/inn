@@ -176,6 +176,9 @@ test_python(void)
         "            return BadTruth()\n"
         "        if art['__LINES__'] == 2:\n"
         "            return True\n"
+        "        if art['__LINES__'] == 4:\n"
+        "            if bytes(art['__HEAD__']) == b'X-Test: a\\r\\nSubject: b\\r\\n':\n"
+        "                return 'whole header'\n"
         "        return 'article rejection'\n"
         "    def filter_messageid(self, msgid):\n"
         "        if 'raise' in msgid:\n"
@@ -221,6 +224,7 @@ test_python(void)
         "INN.set_filter_hook(Filter())\n";
     static const char invalid[] = "Python filter returned an invalid result";
     ARTDATA data = {0};
+    char header[] = "X-Test: a\r\nSubject: b\0\n";
     char article_id[] = "<article@example>trailing";
     char directory[] = "hooks-python.XXXXXX";
     char yes[] = "y";
@@ -253,22 +257,30 @@ test_python(void)
     ok(PythonFilterActive, "enable the Python filter");
     data.HdrContent[HDR__MESSAGE_ID].Value = article_id;
     data.HdrContent[HDR__MESSAGE_ID].Length = strlen("<article@example>");
-    result = PYartfilter(&data, NULL, 0, 0);
+    result = PYartfilter(&data, NULL, 0, NULL, 0, 0);
     ok(result == NULL, "pass the article on after a filter_art exception");
     ok(strstr(last_error, " on <article@example>: ") != NULL,
        "log only the article Message-ID with the filter_art exception");
     ok(PyErr_Occurred() == NULL, "clear the filter_art exception");
     ok(!PythonFilterActive, "disable filtering after a filter_art exception");
     PYfilter(true);
-    result = PYartfilter(&data, NULL, 0, 2);
+    result = PYartfilter(&data, NULL, 0, NULL, 0, 2);
     is_string(invalid, result, "reject an invalid filter_art result");
-    is_string(invalid, PYartfilter(&data, NULL, 0, 1),
+    is_string(invalid, PYartfilter(&data, NULL, 0, NULL, 0, 1),
               "reject an article when testing the result raises an exception");
     ok(PyErr_Occurred() == NULL, "clear the article truth test exception");
     ok(PythonFilterActive,
        "keep filtering after the article truth test fails");
-    is_string("article rejection", PYartfilter(&data, NULL, 0, 3),
+    is_string("article rejection", PYartfilter(&data, NULL, 0, NULL, 0, 3),
               "filter the next article");
+
+    data.HdrContent[HDR__SUBJECT].Value =
+        header + strlen("X-Test: a\r\nSubject: ");
+    data.HdrContent[HDR__SUBJECT].Length = 1;
+    data.HdrContent[HDR__SUBJECT].LastChar = '\r';
+    result = PYartfilter(&data, header, sizeof(header) - 1, NULL, 0, 4);
+    is_string("whole header", result, "restore the complete header for Python");
+    ok(header[sizeof(header) - 3] == '\0', "leave the parsed header intact");
 
     ok(run_midfilter("<raise@example>trailing", 15) == NULL,
        "pass the offer on after a filter_messageid exception");
@@ -404,7 +416,7 @@ main(void)
     count += 7;
 #endif
 #if DO_PYTHON
-    count += 60;
+    count += 62;
 #endif
     if (count == 0)
         skip_all("INN built without Perl or Python");
