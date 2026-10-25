@@ -132,7 +132,7 @@ Rebuild(off_t size, bool IgnoreOld, bool stage)
     if (IgnoreOld) {
         RemoveDBZFiles(p);
         if (!dbzfresh(p, dbzsize(size))) {
-            syswarn("cannot do dbzfresh");
+            warn("cannot do dbzfresh");
             if (temp != NULL)
                 unlink(temp);
             exit(1);
@@ -142,7 +142,7 @@ Rebuild(off_t size, bool IgnoreOld, bool stage)
            remove stale output only after dbzagain has read the old index. */
         if (!dbzagain_prepare(
                 p, HISTORY, strcmp(p, HISTORY) == 0 ? NULL : RemoveDBZFiles)) {
-            syswarn("cannot do dbzagain");
+            warn("cannot do dbzagain");
             if (temp != NULL)
                 unlink(temp);
             exit(1);
