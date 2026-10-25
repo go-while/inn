@@ -746,6 +746,11 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+B<scanlogs> now rotates F<pullnews.log> in I<pathlog>, which is the standard
+name of the log file of B<pullnews> when called with the B<-l> flag.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
