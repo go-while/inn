@@ -746,6 +746,16 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+The article body given to the Perl and Python filters of B<innd> in
+C<__BODY__> no longer ends with a part of the article terminator.  Perl
+filters got the final line with a single period and its CRLF, and Python
+filters got that period followed by CR only.  Both now get the same body,
+as it arrived (with CRLF line endings and dot-stuffing), up to the CRLF of
+its last line.  Filters that hash the body (like the EMP checks of
+Cleanfeed) or look at its end get different values than before.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
