@@ -746,6 +746,12 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+The output of C<inncheck -f --perm> is now always valid input for a shell.
+Syntax problems found in the checked files, as well as the messages of the
+B<-v> flag, were not prefixed with a hash sign like the other messages.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
