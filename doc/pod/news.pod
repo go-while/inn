@@ -746,6 +746,15 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+Fixed missing articles when rebuilding ovsqlite overview data with
+C<makehistory -O -I>.  Inserting the first article no longer raises the low
+water mark used as the cutoff, so lower-numbered articles encountered later
+in the spool scan are retained if they are at or above the original cutoff.
+When the rebuild ends, the low water mark is set to the lowest article
+stored, as B<ovsqlite-util> expects.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)

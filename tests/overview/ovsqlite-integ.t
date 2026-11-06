@@ -94,7 +94,7 @@ for prog in "$server" "$writer" "$reader"; do
     fi
 done
 
-echo 41
+echo 42
 
 # Set up temp directory with config files.  Use absolute paths because
 # the C test programs chdir to the test data directory before reading
@@ -410,7 +410,7 @@ else
     printcount "not ok" "# reopen"
 fi
 
-# Tests 24-26: server restart resilience.
+# Tests 24-27: server restart resilience.
 # Simulate INN restart: start a new server against the existing WAL database,
 # shut it down, verify the reader can still read all data.  This is the
 # scenario where nnrpd outlives a server restart cycle.
@@ -437,6 +437,19 @@ else
     printcount "not ok" "# server restart"
 fi
 
+# Exercise out-of-order inserts with makehistory -I's low article cutoff.
+# Do this after the statistics checks, since it creates additional groups.
+cutoff_output=$($writer --cutoff 2>&1)
+cutoff_rc=$?
+cutoff_count=$(echo "$cutoff_output" | grep -c "^ok ")
+if [ $cutoff_rc -eq 0 ] && [ "$cutoff_count" -eq 45 ]; then
+    printcount "ok" "# out-of-order inserts with low article cutoff"
+else
+    echo "# Cutoff test failed (rc=$cutoff_rc):"
+    echo "$cutoff_output" | sed 's/^/# /'
+    printcount "not ok" "# out-of-order inserts with low article cutoff"
+fi
+
 kill $server_pid 2>/dev/null
 wait $server_pid 2>/dev/null
 printcount "ok" "# server re-stop"
@@ -453,7 +466,7 @@ else
     printcount "not ok" "# reader after restart"
 fi
 
-# Tests 27-32: the idle commit and the writes that keep postponing it.
+# Tests 28-33: the idle commit and the writes that keep postponing it.
 # Start a server once more and let the writer add a burst of articles to
 # one group, one article every 100 milliseconds, while an independent SQL
 # connection checks that nothing is committed during the burst and that the
@@ -500,7 +513,7 @@ else
     printcount "not ok" "# server stop after the burst (status $server_rc)"
 fi
 
-# Tests 33-41: the WAL probe.  A directory in place of the shared-memory
+# Tests 34-42: the WAL probe.  A directory in place of the shared-memory
 # file of the probe's scratch database, ovsqlite.db-probe-<pid>, makes WAL
 # mode unusable there, as on a filesystem where that file cannot be mapped.
 # The server must then warn, keep a new database in rollback mode, and still
