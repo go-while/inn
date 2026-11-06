@@ -1127,6 +1127,7 @@ tests/nnrpd/trackpost-t.c             Tests for tracked post file names
 tests/nnrpd/virtual-path.t.in         Virtual-host Path header tests
 tests/overview                        Test suite for overview (Directory)
 tests/overview/api-t.c                Basic tests for overview API
+tests/overview/build-t.c              Tests for :bytes and :lines of built overview
 tests/overview/expire-hdr-t.c         Tests for bounded overview fields in expire
 tests/overview/ovdb-compress-t.c      Tests for compressed ovdb records
 tests/overview/ovdb-retry-t.c         Tests for ovdb listener retries

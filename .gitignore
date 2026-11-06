@@ -334,6 +334,7 @@
 /tests/nnrpd/virtual-path.t
 /tests/overview/api.t
 /tests/overview/buffindexed.t
+/tests/overview/build.t
 /tests/overview/expire-hdr.t
 /tests/overview/ovdb-retry.t
 /tests/overview/ovdb.t
