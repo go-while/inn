@@ -9,6 +9,13 @@ intervention may be needed:
 
 =item *
 
+B<nnrpd> no longer supports the SSLv3, S<TLS 1.0> and S<TLS 1.1> protocols.
+If the I<tlsprotocols> parameter in F<inn.conf> lists only some of them,
+B<nnrpd> refuses to initiate TLS: add C<TLSv1.2> and C<TLSv1.3> to it, or
+remove the parameter to use the default value.
+
+=item *
+
 The minimum supported SQLite version is now 3.24.0, released in June 2018.
 Older versions are no longer accepted at configure time.
 
@@ -72,6 +79,15 @@ L</Upgrading from 2.6 to 2.7> as well.
 =head1 Changes in 2.8.0 (not yet released)
 
 =over 2
+
+=item *
+
+Support for the insecure SSLv3, S<TLS 1.0> and S<TLS 1.1> protocols has been
+dropped from B<nnrpd>, as it already was for SSLv2: at least S<TLS 1.2> is
+now always required.  These protocols may still be listed in the
+I<tlsprotocols> parameter in F<inn.conf> for compatibility, but they are
+ignored and a notice is logged.  If no other protocol is listed, B<nnrpd>
+now refuses to initiate TLS.
 
 =item *
 
