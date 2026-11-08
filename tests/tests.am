@@ -44,7 +44,8 @@ compiled_tests = tests/authprogs/ident.t tests/authprogs/ident-response.t \
     tests/util/innbind.t tests/runtests \
     tests/authprogs/ident-test tests/clients/getlist-active \
     tests/lib/xmalloc tests/overview/ovsqlite-damage.t \
-    tests/overview/ovsqlite-read.t tests/overview/ovsqlite-write.t
+    tests/overview/ovsqlite-read.t tests/overview/ovsqlite-write.t \
+    tests/storage/timecaf.t
 check_PROGRAMS += $(compiled_tests)
 EXTRA_PROGRAMS += tests/lib/history-bench
 
@@ -486,6 +487,9 @@ tests_lib_history_bench_SOURCES = tests/lib/history-bench.c
 tests_lib_history_bench_LDADD = $(test_history_libs)
 
 tests_nnrpd_auth_ext_t_DEPENDENCIES = nnrpd/auth-ext.o $(test_libs) tests/nnrpd/auth-test
+tests_storage_timecaf_t_SOURCES = tests/storage/timecaf-t.c
+tests_storage_timecaf_t_LDADD = $(test_storage_libs)
+
 test_scripts = tests/authprogs/krb5.t tests/clients/server-list tests/docs/pod.t \
     tests/nnrpd/auth-program.t tests/nnrpd/auth-test tests/nnrpd/protocol.t \
     tests/nnrpd/tls.t tests/nnrpd/virtual-path.t \
