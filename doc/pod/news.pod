@@ -221,6 +221,13 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+INN no longer ships its own replacement for B<snprintf> and B<vsnprintf>.
+A C99-conforming implementation is now required of the system C library, and
+B<configure> fails when it finds a missing or broken one.  Such systems
+had become very rare, and the replacement was not otherwise maintained.
+
 =back
 
 =head1 Upgrading to 2.7.5
