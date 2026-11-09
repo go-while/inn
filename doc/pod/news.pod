@@ -746,6 +746,13 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+B<auth_krb5> now rejects with a clear message a username containing a C</>
+or a C<\> when its B<-i> option is given, instead of building a malformed
+Kerberos principal with several instances (or with an escaped C</>) and
+letting the authentication fail with an obscure error.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
