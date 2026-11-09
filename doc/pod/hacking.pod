@@ -124,6 +124,11 @@ F<MANIFEST>.  From the top of the build tree, run the target for the
 generated file, for example C<make doc/man/innd.8>.  The rule supplies
 the flags for B<pod2text> or B<pod2man>.
 
+Add the new page to the matching C<SEC> list in F<support/install.mk>
+so that it is installed.  Also add it to F<doc/pod/inn.pod>, the source
+of inn(1), the index of the installed man pages.  Use the same section
+as in F<support/install.mk> and the description from the NAME section.
+
 =head1 Error Handling
 
 INN has a set of generic error handling routines that should be used as
