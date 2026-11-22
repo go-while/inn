@@ -221,6 +221,15 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+Fixed B<nntpget -u>, which set the time of its timestamp file to the end of
+the transfer.  The articles arriving on the remote server after the list of
+new articles was built, and before the end of the transfer, were never
+fetched.  The file now gets the time at which the list was requested, taken
+from the C<DATE> command of the remote server, and it is no longer updated
+when the transfer fails.
+
 =back
 
 =head1 Upgrading to 2.7.5
