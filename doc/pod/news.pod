@@ -221,6 +221,13 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+B<actsyncd> accepts a debug level for FTP, HTTP and HTTPS sources.
+It retrieves the remote active file before running a trial comparison.
+In debug mode without I<debug_outfmt>, it now always uses S<B<-o c>>
+(before, the output format came from the C<flags=> line).
+
 =back
 
 =head1 Upgrading to 2.7.5
