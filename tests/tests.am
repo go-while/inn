@@ -44,7 +44,8 @@ compiled_tests = tests/authprogs/ident.t tests/authprogs/ident-response.t \
     tests/util/innbind.t tests/runtests \
     tests/authprogs/ident-test tests/clients/getlist-active \
     tests/lib/xmalloc tests/overview/ovsqlite-damage.t \
-    tests/overview/ovsqlite-read.t tests/overview/ovsqlite-write.t
+    tests/overview/ovsqlite-read.t tests/overview/ovsqlite-write.t \
+    tests/lib/nntp.t
 check_PROGRAMS += $(compiled_tests)
 EXTRA_PROGRAMS += tests/lib/history-bench
 
@@ -335,6 +336,9 @@ tests_lib_network_client_t_LDADD = $(test_libs)
 
 tests_lib_network_server_t_SOURCES = tests/lib/network/server-t.c
 tests_lib_network_server_t_LDADD = $(test_libs)
+
+tests_lib_nntp_t_SOURCES = tests/lib/nntp-t.c
+tests_lib_nntp_t_LDADD = $(test_libs)
 
 tests_lib_pread_t_SOURCES = tests/lib/pread-t.c
 tests_lib_pread_t_LDADD = $(test_portable_libs)
