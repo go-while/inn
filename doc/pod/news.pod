@@ -221,6 +221,12 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+Fixed B<innfeed> removing the backlog file of a peer after a read error.  The
+file was handled as if its end had been reached, so that the entries not read
+yet were lost.  The file is now kept, and read again at the next rotation.
+
 =back
 
 =head1 Upgrading to 2.7.5
