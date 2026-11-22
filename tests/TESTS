@@ -98,6 +98,7 @@ lib/xwrite
 nnrpd/accept
 nnrpd/auth-ext
 nnrpd/auth-program
+nnrpd/cache
 nnrpd/path-host
 nnrpd/protocol
 nnrpd/tls
