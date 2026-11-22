@@ -221,6 +221,16 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+Fixed B<shrinkfile> destroying the file it was asked to shrink when a read or
+write error happened, for instance when the temporary directory was full: the
+file was truncated first, and then rewritten from an incomplete copy, while
+the program still exited with a zero status.  The end of the file is now
+written to a temporary file in the same directory, which replaces the file
+only when it is complete, and B<shrinkfile> exits with a non-zero status when
+a file could not be shrunk.
+
 =back
 
 =head1 Upgrading to 2.7.5
