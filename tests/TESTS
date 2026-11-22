@@ -14,6 +14,7 @@ control/sendme
 docs/pod
 expire/expireover
 expire/fastrm-short
+expire/remember-zero
 expire/tombstone
 expire/tombstone-e2e
 expire/tombstone-hisexpire

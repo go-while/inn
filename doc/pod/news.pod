@@ -221,6 +221,11 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+Setting C</remember/> to zero in F<expire.ctl> now purges remembered
+Message-IDs even when their posting or arrival time is in the future.
+
 =back
 
 =head1 Upgrading to 2.7.5
