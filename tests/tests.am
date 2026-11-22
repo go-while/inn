@@ -489,7 +489,8 @@ tests_nnrpd_auth_ext_t_DEPENDENCIES = nnrpd/auth-ext.o $(test_libs) tests/nnrpd/
 test_scripts = tests/authprogs/krb5.t tests/clients/server-list tests/docs/pod.t \
     tests/nnrpd/auth-program.t tests/nnrpd/auth-test tests/nnrpd/protocol.t \
     tests/nnrpd/tls.t tests/nnrpd/virtual-path.t \
-    tests/perl/minimum-version.t
+    tests/perl/minimum-version.t \
+    tests/perl/ovsqlite-client.t
 
 .PHONY: test tests tests-all tests-test tests-build tests-benchmarks \
     tests-benchmark-history tests-warnings
