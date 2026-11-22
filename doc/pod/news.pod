@@ -225,7 +225,10 @@ to Roman Donchenko for the code simplification and cleaning.
 
 Fixed B<innfeed> removing the backlog file of a peer after a read error.  The
 file was handled as if its end had been reached, so that the entries not read
-yet were lost.  The file is now kept, and read again at the next rotation.
+yet were lost.  The file is now kept, and read again when B<innfeed> next
+looks for a file to read.  A F<I<peer>.input> file which exists is now also
+adopted when it is not open, instead of being overwritten by the
+F<I<peer>.output> file.
 
 =back
 
