@@ -321,6 +321,12 @@ F<incoming.conf> only applies the limit to new connections.  If some of your
 peers open more connections, raise I<max-connections> for them, or globally,
 before upgrading.
 
+=item *
+
+B<scanlogs> no longer leaves B<innd> paused when it cannot flush the log files
+or when it is interrupted by a signal during the rotation of the logs.  The
+server is resumed in these cases too, and the lock is released as before.
+
 =back
 
 =head1 Changes in 2.7.5 (not yet released)
