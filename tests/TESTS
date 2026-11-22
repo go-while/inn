@@ -124,6 +124,7 @@ perl/minimum-version
 storage/archive
 storage/archive-path
 storage/caf
+storage/cnfs-weighted
 storage/cancel-tombstone
 storage/makedbz
 storage/makehistory
