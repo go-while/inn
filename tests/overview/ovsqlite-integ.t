@@ -94,7 +94,7 @@ for prog in "$server" "$writer" "$reader"; do
     fi
 done
 
-echo 41
+echo 42
 
 # Set up temp directory with config files.  Use absolute paths because
 # the C test programs chdir to the test data directory before reading
@@ -719,6 +719,60 @@ else
 fi
 INNCONF="$tmpdir/inn.conf"
 export INNCONF
+
+# Test 42: repair an incorrect count after the highest article disappeared.
+# The previous high water mark is still valid.
+if ! "${PERL:-perl}" -MDBI -MDBD::SQLite -MCompress::Zlib -e 1 >/dev/null 2>&1; then
+    printcount "ok" "# skip ovsqlite-util dependencies unavailable"
+else
+    # Supply only the pause/go control interface for this offline fixture.
+    mkdir "$tmpdir/bin"
+    cat >"$tmpdir/bin/ctlinnd" <<'EOF'
+#!/bin/sh
+case "$1,$2" in
+    -s,pause|-s,go) exit 0 ;;
+    *) exit 1 ;;
+esac
+EOF
+    chmod +x "$tmpdir/bin/ctlinnd"
+    expected=$("${PERL:-perl}" -MDBI -e '
+        my $db = DBI->connect("dbi:SQLite:dbname=$ARGV[0]", "", "",
+                              { RaiseError => 1 });
+        my ($group, $high, $count) = $db->selectrow_array(q{
+            select groupid, high, "count" from groupinfo
+             where cast(groupname as text) = ? and deleted = 0
+        }, undef, "news.groups");
+        my $changed = $db->do(q{
+            delete from artinfo where groupid = ? and artnum = ?
+        }, undef, $group, $high);
+        die "missing fixture" unless $count > 1 && $changed == 1;
+        print "$high ", $count - 1;
+    ' "$tmpdir/ovsqlite.db") || exit 1
+    if "${PERL:-perl}" -e '
+        $INN::Config::newsbin = shift;
+        my $source = shift;
+        do $source;
+        die "$source: $@ $!";
+    ' "$tmpdir/bin" "$util_source" -F -p "$tmpdir" >"$tmpdir/repair.log" 2>&1; then
+        actual=$("${PERL:-perl}" -MDBI -e '
+            my $db = DBI->connect("dbi:SQLite:dbname=$ARGV[0]", "", "",
+                                  { RaiseError => 1 });
+            print join(" ", $db->selectrow_array(q{
+                select high, "count" from groupinfo
+                 where cast(groupname as text) = ? and deleted = 0
+            }, undef, "news.groups"));
+        ' "$tmpdir/ovsqlite.db") || exit 1
+    else
+        actual="repair failed"
+    fi
+    if [ "$expected" = "$actual" ]; then
+        printcount "ok" "# count repaired with original high water mark"
+    else
+        echo "# expected high and count $expected, got $actual"
+        sed 's/^/# /' "$tmpdir/repair.log"
+        printcount "not ok" "# count repaired with original high water mark"
+    fi
+fi
 
 # Clean up.
 rm -rf "$tmpdir" "$fbdir"
