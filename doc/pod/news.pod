@@ -221,6 +221,11 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+Running B<ovsqlite-util> before the first start of B<ovsqlite-server> no
+longer leaves an empty database file that prevents server initialization.
+
 =back
 
 =head1 Upgrading to 2.7.5
