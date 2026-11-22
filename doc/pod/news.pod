@@ -221,6 +221,12 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+Fixed NEWNEWS in B<nnrpd> when the server name in the Xref header field is
+only one character long.  Articles posted to a single newsgroup were left
+out of the reply.
+
 =back
 
 =head1 Upgrading to 2.7.5
