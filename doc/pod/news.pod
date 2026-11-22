@@ -221,6 +221,17 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+Fixed B<pullnews> recording in its config file articles which were not in the
+output file yet when the B<-r> flag was used, so that a full disk or an error
+at the close of the file made the next run skip them.  The config file is now
+saved only after the output has been written, and B<pullnews> exits with an
+error when it cannot.  The config file itself is also written to a new file,
+which replaces the old one only when it is complete, instead of being
+truncated first, which lost its servers, credentials and progress when the
+write failed.
+
 =back
 
 =head1 Upgrading to 2.7.5
