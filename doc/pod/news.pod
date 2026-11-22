@@ -221,6 +221,13 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+B<innmail> now exits with a non-zero status when the MTA fails, for
+instance when it rejects the message or cannot queue it.  It previously
+exited with status 0 in that case, so callers could not notice that the
+mail was not sent.
+
 =back
 
 =head1 Upgrading to 2.7.5
