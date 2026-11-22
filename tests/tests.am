@@ -44,7 +44,8 @@ compiled_tests = tests/authprogs/ident.t tests/authprogs/ident-response.t \
     tests/util/innbind.t tests/runtests \
     tests/authprogs/ident-test tests/clients/getlist-active \
     tests/lib/xmalloc tests/overview/ovsqlite-damage.t \
-    tests/overview/ovsqlite-read.t tests/overview/ovsqlite-write.t
+    tests/overview/ovsqlite-read.t tests/overview/ovsqlite-write.t \
+    tests/lib/defdist.t
 check_PROGRAMS += $(compiled_tests)
 EXTRA_PROGRAMS += tests/lib/history-bench
 
@@ -257,6 +258,9 @@ tests_lib_date_t_LDADD = $(test_libs)
 
 tests_lib_dbz_t_SOURCES = tests/lib/dbz-t.c
 tests_lib_dbz_t_LDADD = $(test_libs)
+
+tests_lib_defdist_t_SOURCES = tests/lib/defdist-t.c
+tests_lib_defdist_t_LDADD = $(test_libs)
 
 tests_lib_dispatch_t_SOURCES = tests/lib/dispatch-t.c
 tests_lib_dispatch_t_LDADD = $(test_libs)
