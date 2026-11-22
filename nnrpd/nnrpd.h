@@ -79,6 +79,7 @@ typedef struct _ACCESSGROUP {
     int addinjectiondate;
     int addinjectionpostingaccount;
     int addinjectionpostinghost;
+    bool addprocesstitleuser;
     char *nnrpdposthost;
     unsigned long nnrpdpostport;
     int nnrpdoverstats;
@@ -258,6 +259,7 @@ extern FILE *TrackPostOpen(char *directory, const char *message_id,
                            char **path);
 extern int RateLimit(long *sleeptime, char *path);
 extern void ExitWithStats(int x, bool readconf) __attribute__((__noreturn__));
+extern void SetTitleUser(void);
 extern char *GetHeader(const char *header, bool stripspaces);
 extern void GRPreport(void);
 extern ARTNUM GRPexactcount(char *group, ARTNUM low, ARTNUM high);
