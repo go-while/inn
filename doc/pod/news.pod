@@ -221,6 +221,16 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+A line of the F<history> file too long to be read (more than 32 KB, which
+only a damaged file has) no longer ends the reading of that file.  B<expire>
+run with B<-n> treated it as the end of the file, and its new F<history>
+file then lacked every entry after that line; when connected to the server,
+B<expire> paused B<innd> there, for the rest of the file.  Such a line is now
+skipped like the other malformed lines.  B<expire> also no longer fails on
+an empty F<history> file.
+
 =back
 
 =head1 Upgrading to 2.7.5
