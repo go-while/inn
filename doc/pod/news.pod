@@ -221,6 +221,15 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+Fixed B<batcher> losing articles when it spooled its input again after a
+batch failed.  When a batch processor exited with an error, the articles of
+the failed batch were removed from the retry file, and only the following ones
+were kept.  The retry file now starts at the first article of the failed batch.
+It also replaces the input file only when it has been completely written,
+for instance not when the disk is full.
+
 =back
 
 =head1 Upgrading to 2.7.5
