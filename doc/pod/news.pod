@@ -221,6 +221,12 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+Fixed a memory leak in B<batcher>: the memory used to convert each article
+to its native format was never released, so that the memory used grew with
+the total size of the articles batched in a run.
+
 =back
 
 =head1 Upgrading to 2.7.5
