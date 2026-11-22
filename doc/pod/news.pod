@@ -221,6 +221,15 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+When B<tdx-util> B<-R> could not rename the rebuilt overview files of a
+newsgroup into place, the group index already described the new files
+while the old ones were kept, so readers could get the overview data of
+other articles.  As during expiration, the group stays locked until the
+new files are in place, and its previous index entry is restored if they
+cannot be renamed.
+
 =back
 
 =head1 Upgrading to 2.7.5
