@@ -53,6 +53,7 @@ lib/daemon
 lib/dbz
 lib/dispatch
 lib/fdflag
+lib/fdlimit
 lib/getaddrinfo
 lib/getnameinfo
 lib/hash
