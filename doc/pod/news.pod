@@ -221,6 +221,14 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+When I<expiretombstone> is set in F<inn.conf>, a cancellation recorded by
+B<innd> or B<sm> while B<expire> was taking its snapshot of
+F<cancels.tombstone> could be written to the snapshot after B<expire> had
+read it, and was then lost when the snapshot was removed.  The writers now
+check that the file they locked is still the live one.
+
 =back
 
 =head1 Upgrading to 2.7.5
