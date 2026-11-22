@@ -221,6 +221,14 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+B<procbatch> now checks that its output files are completely written.
+Previously, a write error such as a full file system could truncate the
+entries for a peer, and with B<-u> the input batchfile was nevertheless
+removed, losing the other entries.  The input batchfile is now kept and
+B<procbatch> exits with a non-zero status.
+
 =back
 
 =head1 Upgrading to 2.7.5
