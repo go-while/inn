@@ -137,3 +137,4 @@ util/inndf
 util/innreport
 util/innupgrade
 util/news2mail
+util/simpleftp
