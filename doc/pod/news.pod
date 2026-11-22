@@ -221,6 +221,15 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+B<delayer> run with B<--store> no longer loses the lines it has queued when
+it cannot save them (for instance because the disk is full): they are then
+written out, as without B<--store>, and an error is reported.  A file it
+cannot read back upon startup is no longer removed but renamed with a
+F<.bad> suffix, and the file is now written under a temporary name first so
+that an interrupted save does not leave a truncated file.
+
 =back
 
 =head1 Upgrading to 2.7.5
