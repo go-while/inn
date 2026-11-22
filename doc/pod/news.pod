@@ -221,6 +221,12 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+B<ovsqlite-util -g> now reports the overview length for records stored
+verbatim in a compression-enabled database.  It previously reported zero
+for those records.
+
 =back
 
 =head1 Upgrading to 2.7.5
