@@ -221,6 +221,14 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+Fixed B<archive> removing its input file, and so forgetting the articles that
+it could not write to the archive, for instance when the file system was full.
+The tokens of these articles are now kept in the file, which is read again by
+the next run, and B<archive> exits with a non-zero status.  The input file is
+also left unchanged when its replacement cannot be written completely.
+
 =back
 
 =head1 Upgrading to 2.7.5
