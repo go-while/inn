@@ -221,6 +221,13 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+When both I<expiretombstone> and I<nnrpdcheckart> are set, B<nnrpd> no
+longer lists removed or cancelled articles as present when it cannot read
+F<cancels.tombstone> completely (for instance because of its permissions);
+it then checks the existence of articles in the storage manager.
+
 =back
 
 =head1 Upgrading to 2.7.5
