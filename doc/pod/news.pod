@@ -221,6 +221,16 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+When I<expiretombstone> is set in F<inn.conf> and an interrupted B<expire>
+run left F<cancels.tombstone.processing> behind, the next run no longer
+renames F<cancels.tombstone> over it and then removes the result before the
+new history is in place.  If that run was interrupted as well, the
+cancellations recorded in both files were lost, and their history entries
+were kept.  The leftover snapshot is now kept until a run succeeds, and the
+live file is consumed by the following run.
+
 =back
 
 =head1 Upgrading to 2.7.5
