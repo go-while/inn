@@ -221,6 +221,16 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+When I<expiretombstone> is set in F<inn.conf>, B<expireover> no longer
+carries a cancellation entry of a previous run into the tombstone log read
+by B<expire> when it cannot check whether the article is gone, for instance
+after B<fastrm> failed to remove it and the spool is not readable.
+B<expire> then dropped the history entry of an article that could still be
+on disk.  Such entries are now kept in F<expireover.tombstone.retry> and
+checked again during the next run.
+
 =back
 
 =head1 Upgrading to 2.7.5
