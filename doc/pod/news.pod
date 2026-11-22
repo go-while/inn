@@ -221,6 +221,15 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+B<actsyncd> now retries a failed download of the remote F<active> file up
+to 9 more times, 6 minutes apart, as documented in actsync(8); it used to
+give up at the first failure when the download left no file behind.  Each
+attempt starts without the files of the previous one, NNTP retries keep
+the port given with the host, and there is no longer a 6-minute wait
+after the last attempt.
+
 =back
 
 =head1 Upgrading to 2.7.5
