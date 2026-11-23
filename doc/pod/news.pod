@@ -75,6 +75,17 @@ L</Upgrading from 2.6 to 2.7> as well.
 
 =item *
 
+B<controlbatch> no longer loses control articles when its flush of the file
+feed fails or when the control articles cannot be merged into the file of
+the articles to process (for instance because the disk is full).  The batch
+set aside is only merged once B<innd> has switched to a new batch file, and
+the merge is done by staging and replacement, so that nothing is lost or
+processed twice when it is interrupted.  A batch which cannot be flushed
+stays in place; controlbatch(8) tells how to drain it by hand when B<innd>
+is stopped for good.
+
+=item *
+
 The B<-o> flag of B<innfeed>, which limits the amount of article data
 kept in memory, now works.  Previously, B<innfeed> always stopped at
 startup with an assertion failure when it was given.  Its value must
@@ -321,16 +332,11 @@ F<incoming.conf> only applies the limit to new connections.  If some of your
 peers open more connections, raise I<max-connections> for them, or globally,
 before upgrading.
 
-=item *
+=back
 
-B<controlbatch> no longer loses control articles when its flush of the file
-feed fails or when the control articles cannot be merged into the file of
-the articles to process (for instance because the disk is full).  The batch
-set aside is only merged once B<innd> has switched to a new batch file, and
-the merge is done by staging and replacement, so that nothing is lost or
-processed twice when it is interrupted.  A batch which cannot be flushed
-stays in place; controlbatch(8) tells how to drain it by hand when B<innd>
-is stopped for good.
+=head1 Changes in 2.7.5 (not yet released)
+
+=over 2
 
 =item *
 
