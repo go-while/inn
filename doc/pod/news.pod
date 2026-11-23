@@ -221,6 +221,11 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+C<configure> now detects when the system C<crypt()> function or its
+declaration is missing and explains which build dependency to install.
+
 =back
 
 =head1 Upgrading to 2.7.5
