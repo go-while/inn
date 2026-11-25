@@ -353,6 +353,7 @@
 /tests/storage/cancel-tombstone.t
 /tests/storage/token.t
 /tests/util/innbind.t
+/tests/util/innmail.t
 **/.libs/
 **/.pure/
 *.a
