@@ -134,6 +134,7 @@ storage/tradspool-xpost
 util/convdate
 util/innbind
 util/inndf
+util/innmail
 util/innreport
 util/innupgrade
 util/news2mail
