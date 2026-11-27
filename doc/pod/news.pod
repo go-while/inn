@@ -221,6 +221,13 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+B<mod-active> no longer leaves B<innd> paused when it cannot open the
+current F<active> file or create the new one, or when it is interrupted by
+a signal while rewriting the F<active> file.  The server is resumed in these
+cases too, as it already was when writing the new F<active> file failed.
+
 =back
 
 =head1 Upgrading to 2.7.5

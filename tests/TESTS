@@ -136,4 +136,5 @@ util/innbind
 util/inndf
 util/innreport
 util/innupgrade
+util/mod-active
 util/news2mail
