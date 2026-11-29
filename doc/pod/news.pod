@@ -252,6 +252,16 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+The path given to the B<-R> option of B<tdx-util> can now be C<->, in which
+case the overview of the newsgroup is rebuilt from its directory in a
+tradspool article spool, found from I<patharticles> in F<inn.conf> and the
+newsgroup name.  Rebuilding the overview of many newsgroups is therefore
+easier, for instance with B<xargs>.  B<tdx-util> also no longer changes the
+overview when the directory given to B<-R> cannot be opened or read
+completely.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
