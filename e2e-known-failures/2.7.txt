@@ -3,7 +3,6 @@
 # lists such tests as now passing); add one when the e2e branch gets a test for a new fork fix.
 TestAuthProgramTimeout
 TestBytesBodyStartsWithDot
-TestCompress
 TestFilterBodyPerl
 TestFilterBodyPython
 TestFilterHeadPerl
@@ -20,14 +19,13 @@ TestMethodMatrix
 TestNews2mailNoQueue
 TestNews2mailSenders
 TestNewsDailyReportExpireFirst
+TestNewsfeedsVariableLimit
 TestNewsfeedsVariables
 TestPeerSocketBuffers
 TestPeerStoreFailure
 TestProcbatchCheck
 TestReloadAllInnConfChanged
 TestScanlogsRotatesPullnewsLog
-TestSIGTERMWhileBusy
-TestSIGTERMWhileIdle
 TestStartTLSDump
 TestStartTLSIdleTimer
 TestStartTLSLogLevel

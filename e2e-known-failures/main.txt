@@ -19,6 +19,7 @@ TestMethodMatrix
 TestNews2mailNoQueue
 TestNews2mailSenders
 TestNewsDailyReportExpireFirst
+TestNewsfeedsVariableLimit
 TestNewsfeedsVariables
 TestPeerSocketBuffers
 TestPeerStoreFailure
