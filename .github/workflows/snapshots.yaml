@@ -17,6 +17,8 @@ name: snapshots
         description: Build even if a branch has not changed
         type: boolean
         default: false
+  push:
+    branches: [ci/nightly-snapshots]
 
 permissions:
   contents: read
@@ -43,6 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          repository: InterNetNews/inn
           ref: ${{ matrix.branch }}
           persist-credentials: false
       - name: Check whether the branch changed since its latest snapshot
@@ -52,7 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TREE: ${{ matrix.tree }}
-          FORCE: ${{ inputs.force }}
+          FORCE: true
         run: |
           set -euo pipefail
           head=$(git rev-parse HEAD)
