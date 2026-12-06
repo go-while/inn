@@ -4,6 +4,22 @@ The [maintainer guide](doc/pod/hacking.pod) covers INN's coding conventions,
 portability requirements, and test suite. Commands below use GNU make.
 On the BSDs, invoke it as `gmake`, including for bootstrap.
 
+## Before you report or submit
+
+- A person submits the work and is responsible for it. That person
+  verifies each claim, reads the final text and diff, and takes
+  responsibility before anything is sent.
+- Search open and closed issues and pull requests, `doc/pod/news.pod`,
+  and recent commits on `main` first. Do not report what is already
+  known or fixed.
+- Point to the code you discuss by file and line at a named commit.
+  Say which results come from running something and which only from
+  reading. "Nothing found" is a valid result.
+- Report problems with a concrete effect: wrong or lost data, a wrong
+  access decision, a crash, a hang, unbounded memory or CPU, a build
+  failure, or wrong documentation. Label hardening ideas as such.
+- Ask before starting a large change.
+
 ## Commits and pull requests
 
 - Use `area: Imperative summary` for commit subjects. Follow the area's
