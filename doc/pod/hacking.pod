@@ -25,8 +25,8 @@ C<autoreconf -fi> overwrites INN's Cygwin changes to F<support/install-sh>.
 Pull requests must complete an automatic build/test cycle with warnings
 enabled.  You can run an equivalent build with C<./ci/test>.
 
-Nightly snapshots, built by the F<snapshots> GitHub Actions workflow with
-F<support/mksnapshot>, can be found at:
+Snapshots, built every night and on demand by the F<snapshots> GitHub
+Actions workflow with F<support/mksnapshot>, can be found at:
 
     <https://github.com/InterNetNews/inn/releases/tag/nightly>
 

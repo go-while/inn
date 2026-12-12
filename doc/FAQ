@@ -164,11 +164,13 @@ subdirectory), contributed software in the contrib and unoff-contrib
 subdirectories, and some additional documentation (including the original
 INN Usenix paper) in the extra-docs subdirectory.
 
-Nightly snapshots are attached to the "nightly" pre-release at
+Snapshots are attached to the "nightly" pre-release at
 <https://github.com/InterNetNews/inn/releases/tag/nightly>.  The snapshots
 of the last seven successful builds of each branch are kept, each with a
-.sha256 checksum file; a new snapshot is only made when its branch has
-changed.  The snapshots with STABLE in the name are the latest versions of
+.sha256 checksum file and named after the UTC time its build started and
+its commit.  A branch is built every night when it has changed, and
+maintainers can also start a build by hand, for instance after merging
+changes.  The snapshots with STABLE in the name are the latest versions of
 the STABLE branch and may have some additional bug fixes over the current
 released version.  The snapshots with CURRENT in the name are of the
 current development version.  The development tree itself is available

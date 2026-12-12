@@ -35,7 +35,8 @@ make_cmd=${MAKE:-make}
 # Show detailed testing results.
 export C_TAP_VERBOSE=1
 
-date=$(date -u +%Y%m%d)
+stamp=$(date -u +%Y%m%d%H%M)
+date=${stamp%????}
 tree="$1"
 
 if [ -z "$tree" ]; then
@@ -166,5 +167,8 @@ elif [ "$tree" = "GIT" ]; then
     fi
     "$make_cmd" snapshot SNAPDIR="$SNAPDIR" SNAPDATE="$date"
 else
-    "$make_cmd" snapshot SNAPSHOT="$tree" SNAPDATE="$date"
+    # Name the snapshot after the UTC time it was started and its commit, so
+    # that a branch can have several snapshots on the same day.
+    "$make_cmd" snapshot SNAPSHOT="$tree" SNAPDATE="$date" \
+        SNAPDIR="inn-$tree-$stamp-$(git rev-parse --short=9 HEAD)"
 fi

@@ -211,17 +211,19 @@ Released versions of INN are available from
 L<https://downloads.isc.org/isc/inn/>.  New major releases will be announced
 on <inn-announce@lists.isc.org> (see F<README>) when they're made.
 
-If you want a more cutting-edge version, nightly snapshots are attached
-to the C<nightly> pre-release at
-L<https://github.com/InterNetNews/inn/releases/tag/nightly>.  There is one
-snapshot of the current development branch, named for instance
-F<inn-CURRENT-20261206.tar.gz>, and one of the stable branch consisting of
-bug fixes to the previous major release, named for instance
-F<inn-STABLE-20261206.tar.gz>; each comes with a F<.sha256> checksum file.
-A branch is only built on nights when it has changed since its latest
-snapshot.  The snapshots of the last seven successful builds of each
-branch are kept, and a snapshot is published only after it has been built
-and has passed the test suite.
+If you want a more cutting-edge version, snapshots are attached to the
+C<nightly> pre-release at
+L<https://github.com/InterNetNews/inn/releases/tag/nightly>.  There are
+snapshots of the current development branch, named for instance
+F<inn-CURRENT-202612120423-fff76fd08.tar.gz>, and of the stable branch
+consisting of bug fixes to the previous major release, named for instance
+F<inn-STABLE-202612120423-ffba3bdad.tar.gz>, after the UTC time their
+build started and their commit; each comes with a F<.sha256> checksum
+file.  A branch is built every night when it has changed since its latest
+snapshot, and maintainers can also start a build by hand, for instance
+after merging changes.  The snapshots of the last seven successful builds
+of each branch are kept, and a snapshot is published only after it has
+been built and has passed the test suite.
 
 You can also clone the INN Git repository at
 L<https://github.com/InterNetNews/inn>.  The C<main> branch is the current
