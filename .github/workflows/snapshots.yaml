@@ -41,7 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - branch: main
+          - branch: ci-nightly-trial
             tree: CURRENT
           - branch: '2.7'
             tree: STABLE
@@ -51,7 +51,7 @@ jobs:
         if: matrix.tree == 'CURRENT'
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ci-nightly-trial
           persist-credentials: false
       - name: Check out the stable branch
         if: matrix.tree == 'STABLE'
