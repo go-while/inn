@@ -34,13 +34,13 @@ LCreader(CHANNEL *cp)
     }
 
     if ((fd = accept(cp->fd, NULL, NULL)) < 0) {
-        syslog(L_ERROR, "%s cant accept CCreader %m", LogName);
+        CHANacceptfailed(cp, "LCreader");
         return;
     }
 
     if (!isvalidfd(fd)) {
         syslog(L_ERROR,
-               "%s cant accept CCreader: file descriptor %d too high (see "
+               "%s cant accept LCreader: file descriptor %d too high (see "
                "rlimitnofile in inn.conf)",
                LogName, fd);
         close(fd);
