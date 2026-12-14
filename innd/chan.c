@@ -138,10 +138,40 @@ CHANshutdown(void)
 
 
 /*
+**  Size the channel table for every descriptor that select can use.  Other
+**  files and child processes can still use descriptors above that range.
+**
+**  On systems with a very large descriptor range, limit the allocation to
+**  the expected number of channels, with a minimum of 5000.  Only this cap
+**  can exclude a descriptor that passes isvalidfd(), so only then must the
+**  caller lower the process limit.
+*/
+int
+CHANtablesize(int fdlimit, int selectlimit, bool *capped)
+{
+    int count = fdlimit < selectlimit ? fdlimit : selectlimit;
+    unsigned long estimate;
+
+    *capped = false;
+    if (count <= 5000 || innconf->maxconnections >= (unsigned long) count)
+        return count;
+
+    estimate = innconf->maxconnections + MaxOutgoing + 20;
+    if (estimate < 5000)
+        estimate = 5000;
+    if (estimate >= (unsigned long) count)
+        return count;
+
+    *capped = true;
+    return (int) estimate;
+}
+
+
+/*
 **  Initialize the global I/O channel state and prepare for creation of new
 **  channels.  Takes the number of channels to pre-create, which currently
-**  must be as large as the largest file descriptor that will be used for a
-**  channel.
+**  must be larger than the largest file descriptor that will be used for a
+**  channel, as the channel table is indexed by file descriptor.
 */
 void
 CHANsetup(int count)
@@ -189,10 +219,16 @@ CHANcreate(int fd, enum channel_type type, enum channel_state state,
     struct buffer in = {0, 0, 0, NULL};
     struct buffer out = {0, 0, 0, NULL};
 
-    /* Last time to ensure the file descriptor is not too high.  Callers have
-       normally already handled that case before and not called CHANcreate().
-       Note that the channel table, created in CHANsetup(), is known to have
-       enough room. */
+    /* Last chance to ensure that the channel table has room for the file
+       descriptor.  This is an invariant established by main(), but enforce
+       it here as well so that a bad limit calculation cannot corrupt memory.
+     */
+    if (fd < 0 || fd >= channels.table_size) {
+        die("%s file descriptor %d outside channel table of size %d", LogName,
+            fd, channels.table_size);
+    }
+
+    /* Callers have normally handled this case before CHANcreate(). */
     if (!isvalidfd(fd)) {
         /* Go on without returning NULL, in case a caller is not prepared to
            receive such a response. */

@@ -747,6 +747,7 @@ extern void CHANclose(CHANNEL *cp, const char *name);
 extern void CHANreadloop(void) __attribute__((__noreturn__));
 extern void CHANsetup(int count);
 extern void CHANshutdown(void);
+extern int CHANtablesize(int fdlimit, int selectlimit, bool *capped);
 extern void CHANtracing(CHANNEL *cp, bool flag);
 extern bool CHANadmit(CHANNEL *cp, const char *label, int maximum, int hold);
 
