@@ -36,6 +36,27 @@ initialize(void)
     gettimeofday(&Now, NULL);
 }
 
+/* Test the startup calculation without changing this process's limits. */
+static void
+check_size(int fdlimit, int selectlimit, int expected, bool lower)
+{
+    bool capped;
+    int size;
+
+    size = CHANtablesize(fdlimit, selectlimit, &capped);
+    is_int(expected, size, "table size for process limit %d, select limit %d",
+           fdlimit, selectlimit);
+    is_int(lower, capped, "%s process limit of %d with select limit %d",
+           lower ? "lower" : "keep", fdlimit, selectlimit);
+}
+
+/* Distinguish the expected die() from other failures in the child. */
+static int
+refused(void)
+{
+    return 42;
+}
+
 /* Create a channel for fd in a child process and return how it ended: its
    exit status, or -1 if it did not exit normally. */
 static int
@@ -50,6 +71,7 @@ create_in_child(int fd)
     if (pid < 0)
         sysbail("cannot fork");
     if (pid == 0) {
+        message_fatal_cleanup = refused;
         CHANcreate(fd, CTany, CSwaiting, reader, NULL);
         _exit(0);
     }
@@ -64,10 +86,27 @@ main(void)
     int low, high;
     CHANNEL *cp;
 
-    plan(3);
+    plan(19);
     initialize();
     message_handlers_notice(0);
     alarm(30);
+
+    /* A high process limit alone must not restrict files or children. */
+    innconf->maxconnections = 50;
+    MaxOutgoing = 0;
+    check_size(512, 1024, 512, false);
+    check_size(1024, 1024, 1024, false);
+    check_size(4096, 1024, 1024, false);
+
+    /* Only an allocation cap below both limits requires a lower limit. */
+    check_size(5000, 8192, 5000, false);
+    check_size(8192, 8192, 5000, true);
+    innconf->maxconnections = 6000;
+    MaxOutgoing = 10;
+    check_size(8192, 8192, 6030, true);
+    check_size(5500, 8192, 5500, false);
+    innconf->maxconnections = 9000;
+    check_size(16384, 8192, 8192, false);
 
     /* Two descriptors, low < high.  A table of high entries has room for low
        but not for high, which is one past its last entry. */
@@ -85,7 +124,7 @@ main(void)
     is_int(CTany, cp->Type, "channel type set");
 
     /* A descriptor one past the end must stop innd, not be written there. */
-    is_int(1, create_in_child(high),
+    is_int(42, create_in_child(high),
            "descriptor one past the table end is refused");
 
     /* CHANshutdown() also closes low, whose channel is still open. */
