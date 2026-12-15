@@ -12,7 +12,8 @@ compiled_tests = tests/authprogs/ident.t tests/authprogs/ident-response.t \
     tests/innfeed/endpoint.t tests/innfeed/hostaddr.t \
     tests/innfeed/response.t tests/innfeed/template.t tests/lib/artnumber.t \
     tests/lib/asprintf.t tests/lib/bloom.t tests/lib/bloom-hiswalk.t \
-    tests/lib/buffer.t tests/lib/canlock.t tests/lib/concat.t \
+    tests/lib/buffer.t tests/lib/canlock.t tests/lib/clock.t \
+    tests/lib/concat.t \
     tests/lib/conffile.t tests/lib/confparse.t tests/lib/daemon.t \
     tests/lib/date.t tests/lib/dbz.t tests/lib/dispatch.t tests/lib/fdflag.t \
     tests/lib/getaddrinfo.t tests/lib/getentropy.t tests/lib/getnameinfo.t \
@@ -33,6 +34,7 @@ compiled_tests = tests/authprogs/ident.t tests/authprogs/ident-response.t \
     tests/nnrpd/trackpost.t tests/overview/api.t \
     tests/overview/buffindexed.t tests/overview/expire-hdr.t \
     tests/overview/ovdb.t tests/overview/ovdb-compress.t \
+    tests/overview/ovsqlite-retry.t \
     tests/overview/ovsqlite.t tests/overview/tdx-group.t \
     tests/overview/tradindexed.t tests/overview/xref.t \
     tests/storage/archive-path.t tests/storage/caf.t \
@@ -241,6 +243,9 @@ tests_lib_canlock_t_LDFLAGS = $(CANLOCK_LDFLAGS)
 tests_lib_canlock_t_LDADD = $(test_libs) lib/canlock.o $(CANLOCK_LIBS) \
     lib/libinn.la
 
+tests_lib_clock_t_SOURCES = tests/lib/clock-t.c
+tests_lib_clock_t_LDADD = $(test_libs)
+
 tests_lib_concat_t_SOURCES = tests/lib/concat-t.c
 tests_lib_concat_t_LDADD = $(test_libs)
 
@@ -434,6 +439,12 @@ tests_overview_ovsqlite_damage_t_LDADD = $(test_storage_libs)
 tests_overview_ovdb_compress_t_SOURCES = tests/overview/ovdb-compress-t.c
 tests_overview_ovdb_compress_t_LIBTOOLFLAGS = --preserve-dup-deps
 tests_overview_ovdb_compress_t_LDADD = $(test_storage_libs)
+
+tests_overview_ovsqlite_retry_t_SOURCES = tests/overview/ovsqlite-retry-t.c
+tests_overview_ovsqlite_retry_t_LIBTOOLFLAGS = --preserve-dup-deps
+tests_overview_ovsqlite_retry_t_LDADD = storage/ovsqlite/sql-main.o \
+    storage/ovsqlite/sql-init.o $(test_storage_libs)
+tests/overview/ovsqlite-retry-t.o: $(header_order) $(sql_ovsqlite:.sql=.h)
 
 tests_overview_ovsqlite_t_SOURCES = tests/overview/ovsqlite-t.c
 tests_overview_ovsqlite_t_LIBTOOLFLAGS = --preserve-dup-deps

@@ -43,6 +43,7 @@ lib/bloom
 lib/bloom-hiswalk
 lib/buffer
 lib/canlock
+lib/clock
 lib/concat
 lib/conffile
 lib/confparse
@@ -108,6 +109,7 @@ overview/expire-hdr
 overview/ovdb
 overview/ovdb-compress
 overview/overchan
+overview/ovsqlite-retry
 overview/ovsqlite
 overview/ovsqlite-corrupt
 overview/ovsqlite-integ

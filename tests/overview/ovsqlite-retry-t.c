@@ -1,0 +1,114 @@
+/* Test the listener and transaction deadlines with a controlled clock. */
+
+#include "portable/system.h"
+#include "portable/clock.h"
+#include "portable/socket.h"
+#ifdef HAVE_SYS_SELECT_H
+#    include <sys/select.h>
+#endif
+#ifdef HAVE_SYS_TIME_H
+#    include <sys/time.h>
+#endif
+
+#define LIBTEST_NEW_FORMAT 1
+#include "tap/basic.h"
+
+#ifdef HAVE_SQLITE3
+
+static struct timeval tick = {20, 850000};
+static int failure;
+
+static int
+fail_accept(int fd UNUSED, struct sockaddr *addr UNUSED, socklen_t *len UNUSED)
+{
+    errno = failure;
+    return -1;
+}
+
+static int record_wait(int, fd_set *, fd_set *, fd_set *, struct timeval *);
+int server_main(int, char **);
+
+#    undef accept
+#    undef select
+#    define accept             fail_accept
+#    define select             record_wait
+#    define inn_deadline_now() tick
+#    define main               server_main
+#    include "../../storage/ovsqlite/ovsqlite-server.c"
+#    undef main
+#    undef inn_deadline_now
+#    undef select
+#    undef accept
+
+static bool listening, serving;
+static long wait_ms;
+
+/* Stop after the first select.  No real transaction needs committing. */
+static int
+record_wait(int nfds UNUSED, fd_set *reads, fd_set *writes,
+            fd_set *except UNUSED, struct timeval *tv)
+{
+    listening = FD_ISSET(listensock, reads);
+    serving = FD_ISSET(4, reads) && FD_ISSET(5, writes);
+    wait_ms = tv == NULL ? -1 : tv->tv_sec * 1000 + tv->tv_usec / 1000;
+    terminating = 1;
+    in_transaction = false;
+    return 0;
+}
+
+static void
+check_wait(bool listen, long ms, const char *message)
+{
+    terminating = 0;
+    mainloop();
+    ok(serving && listening == listen && wait_ms == ms, "%s", message);
+}
+
+int
+main(void)
+{
+    plan(7);
+    alarm(10);
+    message_handlers_warn(0);
+    listensock = 3;
+    maxsock = 5;
+    FD_ZERO(&read_fds);
+    FD_ZERO(&write_fds);
+    FD_SET(listensock, &read_fds);
+    FD_SET(4, &read_fds);
+    FD_SET(5, &write_fds);
+
+    failure = EAGAIN;
+    handle_accept();
+    check_wait(true, -1, "empty queue leaves the listener enabled");
+    failure = EMFILE;
+    handle_accept();
+    check_wait(false, 1000, "only the listener pauses for a second");
+
+    in_transaction = true;
+    next_commit = timeval_sum(tick, (struct timeval) {0, 400000});
+    check_wait(false, 400, "transaction deadline precedes the retry");
+    in_transaction = true;
+    next_commit = timeval_sum(tick, (struct timeval) {1, 600000});
+    check_wait(false, 1000, "retry precedes a later transaction deadline");
+    in_transaction = true;
+    wal_active = true;
+    next_idle_commit = timeval_sum(tick, transaction_idle_limit);
+    check_wait(false, 250, "WAL idle deadline precedes both");
+
+    tick = timeval_sum(tick, (struct timeval) {0, 750000});
+    check_wait(false, 250, "waking up does not restart the pause");
+    tick = timeval_sum(tick, (struct timeval) {0, 250000});
+    check_wait(true, -1, "listener resumes at the deadline");
+    return 0;
+}
+
+#else
+
+int
+main(void)
+{
+    skip_all("SQLite support not compiled");
+}
+
+#endif

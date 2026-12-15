@@ -498,6 +498,7 @@ include/inn/xmalloc.h                 Header file for allocation functions
 include/inn/xwrite.h                  Header file for partial write functions
 include/innperl.h                     Header file for embedded Perl
 include/portable                      Portability wrappers (Directory)
+include/portable/clock.h              Elapsed time for event loop deadlines
 include/portable/getaddrinfo.h        getaddrinfo replacement header
 include/portable/getnameinfo.h        getnameinfo replacement header
 include/portable/macros.h             Set of portability macros
@@ -572,6 +573,7 @@ lib/canlock.c                         Routines for Cancel-Lock
 lib/cleanfrom.c                       Clean out a From line
 lib/clientactive.c                    Client access to the active file
 lib/clientlib.c                       Replacement for C News library routine
+lib/clock.c                           Elapsed time for deadlines
 lib/commands.c                        Functions for NNTP commands
 lib/concat.c                          Concatenate strings with dynamic memory
 lib/conffile.c                        Routines for reading *.conf files
@@ -1055,6 +1057,7 @@ tests/lib/bloom-hiswalk-t.c           Integration test for Bloom filter with HIS
 tests/lib/bloom-t.c                   Tests for lib/bloom.c
 tests/lib/buffer-t.c                  Tests for lib/buffer.c
 tests/lib/canlock-t.c                 Tests for lib/canlock.c
+tests/lib/clock-t.c                   Tests for event loop deadlines
 tests/lib/concat-t.c                  Tests for lib/concat.c
 tests/lib/conffile-t.c                Tests for lib/conffile.c
 tests/lib/confparse-t.c               Tests for lib/confparse.c
@@ -1133,6 +1136,7 @@ tests/overview/ovsqlite-corrupt.t     Tests for damaged ovsqlite overview record
 tests/overview/ovsqlite-damage-t.c    Helper for ovsqlite-corrupt.t
 tests/overview/ovsqlite-integ.t       Integration test for ovsqlite direct reader
 tests/overview/ovsqlite-read-t.c      Direct reader verification for integration test
+tests/overview/ovsqlite-retry-t.c     Listener and transaction deadlines
 tests/overview/ovsqlite-t.c           Unit tests for ovsqlite direct reader
 tests/overview/ovsqlite-write-t.c     Writer helper for ovsqlite integration test
 tests/overview/tdx-group-t.c          Tests for tradindexed group index sizes
