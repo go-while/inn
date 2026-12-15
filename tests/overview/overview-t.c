@@ -609,7 +609,7 @@ main(void)
     int fd;
     char trailing = 0;
 
-    test_init(26);
+    test_init(27);
 
     if (access("../data/overview/basic", F_OK) == 0) {
         if (chdir("../data") < 0) {
@@ -725,9 +725,36 @@ main(void)
         skip(24, "shared memory is buffindexed-specific");
         skip(25, "semaphores are buffindexed-specific");
     }
+
+    /* A full tradindexed cache must leave room to open the next group.
+       Run this last since it lowers the process descriptor limit. */
+    if (strcmp(innconf->ovmethod, "tradindexed") != 0) {
+        skip(26, "descriptor limit test is tradindexed-specific");
+    } else if (getfdlimit() < 128 || setfdlimit(128) < 0
+               || getfdlimit() != 128) {
+        skip(26, "cannot set a limit of 128 descriptors");
+    } else {
+        char group[32];
+        char flag[] = NF_FLAG_OK_STRING;
+        char line[] = "1\ttest\r\n";
+        int i;
+
+        innconf->overcachesize = 64;
+        if (!overview_init())
+            die("Opening the overview database failed, cannot continue");
+        for (i = 0; i < 80; i++) {
+            snprintf(group, sizeof(group), "example.group%d", i);
+            if (!OVgroupadd(group, 1, 0, flag)
+                || !OV_ADD(OVTYPE, group, 1, faketoken, line, sizeof(line) - 1,
+                           1, 0))
+                break;
+        }
+        ok(26, i == 80);
+        OVclose();
+    }
     if (system("/bin/rm -rf ov-tmp") < 0)
         sysdie("Cannot rm ov-tmp");
-    ok(26, true);
+    ok(27, true);
 
     return 0;
 }
