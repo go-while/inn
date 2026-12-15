@@ -6,6 +6,7 @@
 */
 
 #include "portable/system.h"
+#include "portable/clock.h"
 
 #include "portable/setproctitle.h"
 #include "portable/socket.h"
@@ -210,7 +211,7 @@ ExitWithStats(int x, bool readconf)
     xsignal(SIGPIPE, SIG_IGN);
     line_free(&NNTPline);
     fflush(stdout);
-    STATfinish = TMRnow_double();
+    STATfinish = inn_deadline_seconds();
     if (GetResourceUsage(&usertime, &systime) < 0) {
         usertime = 0;
         systime = 0;
@@ -1351,7 +1352,7 @@ main(int argc, char *argv[])
         dup2(0, 2);
         if (innconf->timer != 0)
             TMRinit(TMR_MAX);
-        STATstart = TMRnow_double();
+        STATstart = inn_deadline_seconds();
         SetupDaemon();
 
         /* If we are a daemon, innd didn't make us nice, so be nice kids. */
@@ -1367,7 +1368,7 @@ main(int argc, char *argv[])
     } else {
         if (innconf->timer != 0)
             TMRinit(TMR_MAX);
-        STATstart = TMRnow_double();
+        STATstart = inn_deadline_seconds();
         SetupDaemon();
         /* Arrange to toggle tracing. */
         xsignal(SIGHUP, ToggleTrace);

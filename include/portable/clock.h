@@ -16,6 +16,15 @@ BEGIN_DECLS
    Use only for intervals.  Never compare with calendar timestamps. */
 struct timeval inn_deadline_now(void);
 
+/* Seconds and fractional seconds for elapsed-time statistics. */
+static inline double
+inn_deadline_seconds(void)
+{
+    struct timeval now = inn_deadline_now();
+
+    return (double) now.tv_sec + (double) now.tv_usec / 1000000;
+}
+
 /* Subtract before rounding, including across a second boundary. */
 static inline int64_t
 inn_elapsed_msec(struct timeval start, struct timeval end)
