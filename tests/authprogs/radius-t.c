@@ -114,6 +114,7 @@ enum t_reply {
 };
 
 static char t_secret[] = "test-secret";
+static char t_backup_secret[130];
 static char t_host[] = "127.0.0.1";
 static char t_host2[] = "127.0.0.2";
 
@@ -172,7 +173,7 @@ t_md5_two(const void *a, size_t alen, const void *b, size_t blen,
     memcpy(digest, context.digest, MD5_DIGESTSIZE);
 }
 
-/* HMAC-MD5 (RFC 2104) with a key of at most 64 octets. */
+/* HMAC-MD5 (RFC 2104). */
 static void
 t_hmac_md5(const char *key, const unsigned char *data, size_t len,
            unsigned char *digest)
@@ -180,10 +181,11 @@ t_hmac_md5(const char *key, const unsigned char *data, size_t len,
     unsigned char pad[64], inner[MD5_DIGESTSIZE];
     size_t i, keylen = strlen(key);
 
-    if (keylen > sizeof(pad))
-        bail("HMAC key too long for the test helper");
     memset(pad, 0, sizeof(pad));
-    memcpy(pad, key, keylen);
+    if (keylen > sizeof(pad))
+        md5_hash((const unsigned char *) key, keylen, pad);
+    else
+        memcpy(pad, key, keylen);
     for (i = 0; i < sizeof(pad); i++)
         pad[i] ^= 0x36;
     t_md5_two(pad, sizeof(pad), data, len, inner);
@@ -200,6 +202,8 @@ t_hmac_md5(const char *key, const unsigned char *data, size_t len,
 static size_t
 t_build_reply(enum t_reply kind, const unsigned char *req, unsigned char *p)
 {
+    const char *secret =
+        ntohs(t_server.sin_port) == 1813 ? t_backup_secret : t_secret;
     size_t n = T_HEADER_LEN, ma = 0;
     unsigned char digest[MD5_DIGESTSIZE];
 
@@ -277,14 +281,14 @@ t_build_reply(enum t_reply kind, const unsigned char *req, unsigned char *p)
     /* Message-Authenticator: HMAC-MD5 of the reply with the Request
        Authenticator and the attribute value zeroed (RFC 3579, 3.2). */
     if (ma != 0) {
-        t_hmac_md5(t_secret, p, n, digest);
+        t_hmac_md5(secret, p, n, digest);
         memcpy(p + ma, digest, MD5_DIGESTSIZE);
         if (kind == R_BAD_MA)
             p[ma] ^= 1;
     }
 
     /* Response Authenticator (RFC 2865, section 3). */
-    t_md5_two(p, n, t_secret, strlen(t_secret), digest);
+    t_md5_two(p, n, secret, strlen(secret), digest);
     memcpy(p + 4, digest, MD5_DIGESTSIZE);
     if (kind == R_WRONG_AUTH)
         p[4] ^= 1;
@@ -523,6 +527,19 @@ setup(rad_config_t *config)
     config->radport = 1812;
 }
 
+/* Use a different secret on the backup, longer than both the HMAC block
+   and the maximum User-Password length. */
+static void
+setup_servers(rad_config_t *primary, rad_config_t *backup)
+{
+    setup(primary);
+    setup(backup);
+    primary->next = backup;
+    backup->radport = 1813;
+    memset(t_backup_secret, 's', sizeof(t_backup_secret) - 1);
+    backup->secret = t_backup_secret;
+}
+
 /* Calls rad_auth with copies of the strings, which it takes as char *. */
 static int
 auth(rad_config_t *config, const char *user, const char *password)
@@ -574,7 +591,7 @@ find_attr(const unsigned char *p, size_t len, unsigned char type, size_t *vlen)
 
 /* Whether the Message-Authenticator of a request is right. */
 static bool
-request_ma_ok(const unsigned char *p, size_t len)
+request_ma_ok(const unsigned char *p, size_t len, const char *secret)
 {
     unsigned char copy[T_PACKET], digest[MD5_DIGESTSIZE];
     size_t off, vlen;
@@ -584,7 +601,7 @@ request_ma_ok(const unsigned char *p, size_t len)
         return false;
     memcpy(copy, p, len);
     memset(copy + off, 0, MD5_DIGESTSIZE);
-    t_hmac_md5(t_secret, copy, len, digest);
+    t_hmac_md5(secret, copy, len, digest);
     return memcmp(digest, p + off, MD5_DIGESTSIZE) == 0;
 }
 
@@ -592,7 +609,7 @@ request_ma_ok(const unsigned char *p, size_t len)
    and hides the password, padded with nul octets (RFC 2865, section 5.2). */
 static bool
 password_ok(const unsigned char *p, size_t len, const char *password,
-            size_t wirelen)
+            size_t wirelen, const char *secret)
 {
     unsigned char clear[256], digest[MD5_DIGESTSIZE];
     const unsigned char *prev = p + 4;
@@ -602,7 +619,7 @@ password_ok(const unsigned char *p, size_t len, const char *password,
     if (off == 0 || vlen != wirelen || vlen % 16 != 0 || plen > vlen)
         return false;
     for (i = 0; i < vlen; i += 16) {
-        t_md5_two(t_secret, strlen(t_secret), prev, 16, digest);
+        t_md5_two(secret, strlen(secret), prev, 16, digest);
         for (j = 0; j < 16; j++)
             clear[i + j] = p[off + i + j] ^ digest[j];
         prev = p + off + i;
@@ -629,16 +646,24 @@ test_helpers(void)
     static const unsigned char case2[] = {0x75, 0x0c, 0x78, 0x3e, 0x6a, 0xb0,
                                           0xb5, 0x03, 0xea, 0xa8, 0x6e, 0x31,
                                           0x0a, 0x5d, 0xb7, 0x38};
-    char key[17];
+    static const unsigned char case6[] = {0x6b, 0x1a, 0xb7, 0xfe, 0x4b, 0xd7,
+                                          0xbf, 0x8f, 0x0b, 0x62, 0xe6, 0xce,
+                                          0x61, 0xb9, 0xd0, 0xcd};
+    char key[81];
     const char *data = "what do ya want for nothing?";
 
-    /* RFC 2202 test cases 1 and 2, for the HMAC-MD5 of the fake server. */
+    /* RFC 2202 test cases 1, 2 and 6, for the HMAC-MD5 of the fake server. */
     memset(key, 0x0b, 16);
     key[16] = '\0';
     t_hmac_md5(key, (const unsigned char *) "Hi There", 8, digest);
     is_blob(case1, digest, sizeof(case1), "test HMAC-MD5: RFC 2202 case 1");
     t_hmac_md5("Jefe", (const unsigned char *) data, strlen(data), digest);
     is_blob(case2, digest, sizeof(case2), "test HMAC-MD5: RFC 2202 case 2");
+    memset(key, 0xaa, 80);
+    key[80] = '\0';
+    data = "Test Using Larger Than Block-Size Key - Hash Key First";
+    t_hmac_md5(key, (const unsigned char *) data, strlen(data), digest);
+    is_blob(case6, digest, sizeof(case6), "test HMAC-MD5: RFC 2202 case 6");
 }
 
 static void
@@ -669,12 +694,12 @@ test_request(void)
     ok(sent[0].length > 21 && sent[0].packet[20] == T_MA
            && sent[0].packet[21] == 18,
        "Message-Authenticator is the first attribute");
-    ok(request_ma_ok(sent[0].packet, sent[0].length),
+    ok(request_ma_ok(sent[0].packet, sent[0].length, t_secret),
        "Message-Authenticator of the request is right");
     off = find_attr(sent[0].packet, sent[0].length, T_USER_NAME, &vlen);
     ok(off != 0 && vlen == 4 && memcmp(sent[0].packet + off, "user", 4) == 0,
        "User-Name sent");
-    ok(password_ok(sent[0].packet, sent[0].length, "password", 16),
+    ok(password_ok(sent[0].packet, sent[0].length, "password", 16, t_secret),
        "User-Password hidden with the Request Authenticator");
 
     /* No request without random identifier and authenticator. */
@@ -733,7 +758,7 @@ test_lengths(void)
     result = auth(&config, "user", password);
     is_int(-1, result, "128-octet password: reject received");
     is_int(1, nsent, "128-octet password: sent");
-    ok(password_ok(sent[0].packet, sent[0].length, password, 128),
+    ok(password_ok(sent[0].packet, sent[0].length, password, 128, t_secret),
        "128-octet password: 128-octet User-Password");
 
     reset();
@@ -752,7 +777,7 @@ test_lengths(void)
     is_int(-1, result, "empty password: reject received");
     ok(attrs_ok(sent[0].packet, sent[0].length),
        "empty password: request attributes are well-formed");
-    ok(password_ok(sent[0].packet, sent[0].length, "", 16),
+    ok(password_ok(sent[0].packet, sent[0].length, "", 16, t_secret),
        "empty password: 16-octet User-Password");
 }
 
@@ -937,10 +962,7 @@ test_failover(void)
     rad_config_t primary, backup;
     char missing[] = "missing.invalid";
 
-    setup(&primary);
-    setup(&backup);
-    primary.next = &backup;
-    backup.radport = 1813;
+    setup_servers(&primary, &backup);
 
     reset();
     backup.radhost = missing;
@@ -1005,11 +1027,8 @@ test_servers(void)
 
     /* Two servers with different local addresses, both usable. */
     reset();
-    setup(&primary);
-    setup(&backup);
-    backup.radport = 1813;
+    setup_servers(&primary, &backup);
     backup.lochost = t_host2;
-    primary.next = &backup;
     script[0][0] = R_ACCEPT_MA;
     result = auth(&primary, "user", "password");
     is_int(0, result, "two servers: primary accepts");
@@ -1050,9 +1069,16 @@ test_servers(void)
     reset();
     backup.lochost = t_host;
     script[1][0] = R_ACCEPT_MA;
-    result = auth(&primary, "user", "password");
+    result = auth(&primary, "user", "two password blocks");
     is_int(0, result, "two servers: backup answers after primary timeout");
     is_int(2, nsent, "two servers: tried the backup");
+    ok(request_ma_ok(sent[0].packet, sent[0].length, t_secret),
+       "primary Message-Authenticator uses its own secret");
+    ok(request_ma_ok(sent[1].packet, sent[1].length, t_backup_secret),
+       "backup Message-Authenticator uses its 129-octet secret");
+    ok(password_ok(sent[1].packet, sent[1].length, "two password blocks", 32,
+                   t_backup_secret),
+       "backup User-Password uses its full secret for both blocks");
     ok(last_timeout.tv_sec >= 0 && last_timeout.tv_sec < 5,
        "silent primary: try the backup before nnrpd times out");
     is_int(1, warn_count, "report the timeout to nnrpd before the next wait");
@@ -1077,12 +1103,9 @@ test_servers(void)
     user[235] = '\0';
 
     reset();
-    setup(&primary);
-    setup(&backup);
-    backup.radport = 1813;
+    setup_servers(&primary, &backup);
     backup.lochost = t_host2;
     backup.suffix = suffix;
-    primary.next = &backup;
     script[0][0] = R_ACCEPT_MA;
     result = auth(&primary, user, "password");
     is_int(0, result, "backup User-Name too long: primary accepts");
@@ -1092,12 +1115,9 @@ test_servers(void)
            "backup User-Name too long: bound to the primary's lochost");
 
     reset();
-    setup(&primary);
-    setup(&backup);
-    backup.radport = 1813;
+    setup_servers(&primary, &backup);
     backup.lochost = t_host2;
     primary.suffix = suffix;
-    primary.next = &backup;
     script[0][0] = R_ACCEPT_MA;
     result = auth(&primary, user, "password");
     is_int(0, result, "primary User-Name too long: backup accepts");
@@ -1107,12 +1127,9 @@ test_servers(void)
            "primary User-Name too long: bound to the backup's lochost");
 
     reset();
-    setup(&primary);
-    setup(&backup);
-    backup.radport = 1813;
+    setup_servers(&primary, &backup);
     primary.suffix = suffix;
     backup.suffix = suffix;
-    primary.next = &backup;
     script[0][0] = R_ACCEPT_MA;
     result = auth(&primary, user, "password");
     is_int(-2, result, "User-Name too long for every server: refused");
