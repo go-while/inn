@@ -12,9 +12,9 @@
    functions of libinn, without the helpers of the program. */
 
 #include "portable/system.h"
+#include "portable/clock.h"
 #include "portable/socket.h"
 #include <netdb.h>
-#include <sys/time.h>
 #if HAVE_SYS_SELECT_H
 #    include <sys/select.h>
 #endif
@@ -33,6 +33,11 @@ static int fake_close(int);
 /* main() of radius, renamed so that this test can have its own. */
 int radius_program_main(int, char *[]);
 
+static struct timeval tick, wall;
+
+#undef gettimeofday
+#define gettimeofday(tv, tz) (*(tv) = wall)
+#define inn_deadline_now()   tick
 #undef getentropy
 #undef gethostbyname
 #define gethostbyname fake_gethostbyname
@@ -45,6 +50,8 @@ int radius_program_main(int, char *[]);
 #define close         fake_close
 #define main          radius_program_main
 #include "../../authprogs/radius.c"
+#undef inn_deadline_now
+#undef gettimeofday
 #undef gethostbyname
 #undef socket
 #undef bind
@@ -129,7 +136,7 @@ static struct sockaddr_in t_server, t_bound[T_MAX_SENDS];
 static int nsockets;
 static bool bind_fail, interrupt_send;
 static unsigned short failed_port;
-static long wait_seconds;
+static struct timeval last_timeout;
 
 static bool interrupt_select, interrupt_recv;
 static unsigned int random_calls, random_fail, socket_closes;
@@ -371,12 +378,15 @@ fake_select(int nfds UNUSED, fd_set *r UNUSED, fd_set *w UNUSED,
 {
     if (interrupt_select) {
         interrupt_select = false;
+        /* 750 ms pass while the wall clock steps back 30 seconds. */
+        tick = (struct timeval) {11, 250000};
+        wall = (struct timeval) {971, 250000};
         errno = EINTR;
         return -1;
     }
     if (nreceived < nqueued)
         return 1;
-    wait_seconds = (long) timeout->tv_sec;
+    last_timeout = *timeout;
     return 0;
 }
 
@@ -473,7 +483,9 @@ reset(void)
     nsockets = 0;
     bind_fail = interrupt_send = false;
     failed_port = 0;
-    wait_seconds = -1;
+    tick = (struct timeval) {10, 500000};
+    wall = (struct timeval) {1000, 500000};
+    last_timeout = (struct timeval) {-1, 0};
     warn_count = 0;
     last_warn[0] = '\0';
 }
@@ -802,6 +814,15 @@ test_replies(void)
     is_int(1, nsent, "no retransmission after EINTR");
     is_int(0, warn_count, "no warning for interrupted calls");
 
+    /* A clock change during an interrupted wait must not delay a retry. */
+    reset();
+    setup(&config);
+    interrupt_select = true;
+    script[1][0] = R_ACCEPT_MA;
+    is_int(0, auth(&config, "user", "password"), "retry after a clock step");
+    is_int(3, (long) last_timeout.tv_sec, "remaining seconds after EINTR");
+    is_int(250000, (long) last_timeout.tv_usec, "remaining microseconds");
+
     /* A discarded reply does not change the request sent again. */
     reset();
     setup(&config);
@@ -810,7 +831,7 @@ test_replies(void)
     result = auth(&config, "user", "password");
     is_int(0, result, "retry after a discarded reply: accepted");
     is_int(2, nsent, "retry after a discarded reply: sent twice");
-    ok(wait_seconds >= 0 && wait_seconds < 5,
+    ok(last_timeout.tv_sec >= 0 && last_timeout.tv_sec < 5,
        "discarded reply: retry before nnrpd times out");
     ok(sent[0].length == sent[1].length
            && memcmp(sent[0].packet, sent[1].packet, sent[0].length) == 0,
@@ -985,7 +1006,7 @@ test_servers(void)
     result = auth(&primary, "user", "password");
     is_int(0, result, "two servers: backup answers after primary timeout");
     is_int(2, nsent, "two servers: tried the backup");
-    ok(wait_seconds >= 0 && wait_seconds < 5,
+    ok(last_timeout.tv_sec >= 0 && last_timeout.tv_sec < 5,
        "silent primary: try the backup before nnrpd times out");
     is_int(1, warn_count, "report the timeout to nnrpd before the next wait");
     is_int(1, nsockets, "same local address uses one socket");
