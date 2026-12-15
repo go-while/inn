@@ -36,6 +36,7 @@ innfeed/defer
 innfeed/endpoint
 innfeed/hostaddr
 innfeed/response
+innfeed/tape
 innfeed/template
 lib/artnumber
 lib/asprintf

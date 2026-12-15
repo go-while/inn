@@ -1048,6 +1048,7 @@ tests/innfeed/defer-t.c               Tests for deferred innfeed articles
 tests/innfeed/endpoint-t.c            Tests for innfeed endpoint reads
 tests/innfeed/hostaddr-t.c            Tests for innfeed peer address list
 tests/innfeed/response-t.c            Tests for innfeed peer response parsing
+tests/innfeed/tape-t.c                Tests for innfeed backlog rotation
 tests/innfeed/template-t.c            Tests for imapfeed address templates
 tests/lib                             Test suite for libinn (Directory)
 tests/lib/artnumber-t.c               Tests for lib/artnumber.c
