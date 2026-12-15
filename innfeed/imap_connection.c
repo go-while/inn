@@ -211,9 +211,6 @@ typedef struct control_item_s {
 typedef struct article_queue_s {
     control_type_t type;
 
-    time_t arrived;
-    time_t nextsend; /* time we should next try to send article */
-
     int tries;
 
     int counts_toward_size;
@@ -584,9 +581,6 @@ AddToQueue(Q_t *q, void *item, control_type_t type, int addsmsg, bool must)
 
     newentry->type = type;
 
-    /* send as soon as possible */
-    newentry->nextsend = newentry->arrived = time(NULL);
-
     newentry->tries = 0;
 
     newentry->data.generic = item;
@@ -649,10 +643,6 @@ ReQueue(connection_t *cxn, Q_t *q, article_queue_t *entry)
 {
     if (entry == cxn->current_article)
         cxn->current_article = NULL;
-
-    /* look at the time it's been here */
-    entry->nextsend =
-        time(NULL) + (entry->tries * 30); /* xxx better formula? */
 
     entry->tries++;
 
