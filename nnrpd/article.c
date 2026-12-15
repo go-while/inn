@@ -170,8 +170,9 @@ PushIOvRateLimited(void)
         target = (double) bytesfound / (double) MaxBytesPerSecond;
         elapsed = end - start;
         if (elapsed < 1 && elapsed < target) {
-            waittime.tv_sec = 0;
-            waittime.tv_usec = (long) ((target - elapsed) * 1e6);
+            /* Equal clock readings can leave a full second to wait. */
+            waittime =
+                inn_timeval_from_usec((int64_t) ((target - elapsed) * 1e6));
             start = inn_deadline_seconds();
             if (select(0, NULL, NULL, NULL, &waittime) != 0)
                 syswarn("%s: select in PushIOvRateLimit failed", Client.host);

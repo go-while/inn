@@ -64,19 +64,27 @@ initial_failure(void *data UNUSED)
 int
 main(void)
 {
+    struct timeval waittime;
+
 #ifdef HAVE_CLOCK_MONOTONIC
-    plan(18);
+    plan(20);
     alarm(10);
     is_function_output(initial_failure, NULL, 0, "0 0 1 0\n",
                        "first clock failure selects the fallback");
     alarm(0);
 #else
-    plan(14);
+    plan(16);
 #endif
     ok(inn_elapsed_msec((struct timeval) {1, 999500},
                         (struct timeval) {2, 1000})
            == 1,
        "subtract before rounding to milliseconds");
+    waittime = inn_timeval_from_usec(999999);
+    ok(waittime.tv_sec == 0 && waittime.tv_usec == 999999,
+       "a fractional delay stays in microseconds");
+    waittime = inn_timeval_from_usec(1000000);
+    ok(waittime.tv_sec == 1 && waittime.tv_usec == 0,
+       "a full second is a valid select timeout");
     check_time(0, 0, "first reading sets the origin");
     check_time(0, 0, "identical readings leave the clock unchanged");
 #ifdef HAVE_CLOCK_MONOTONIC

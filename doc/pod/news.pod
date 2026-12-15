@@ -408,6 +408,13 @@ B<overchan> use the same clock for their timing statistics.
 
 =item *
 
+B<nnrpd> could skip a one-second delay when enforcing I<max_rate> in
+F<readers.conf> if the clock returned the same time before and after
+a write.  This affected systems such as FreeBSD that reject a timeout
+with a microseconds field of 1,000,000.
+
+=item *
+
 When reader tracking is enabled, B<nnrpd> now saves posts whose Message-ID
 contains a C</> or would make the tracking file name too long.  The canonical
 32-digit hash of such a Message-ID is used in the file name.
