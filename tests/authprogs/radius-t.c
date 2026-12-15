@@ -13,11 +13,13 @@
 
 #include "portable/system.h"
 #include "portable/socket.h"
+#include <netdb.h>
 #include <sys/time.h>
 #if HAVE_SYS_SELECT_H
 #    include <sys/select.h>
 #endif
 
+static struct hostent *fake_gethostbyname(const char *);
 static int fake_socket(int, int, int);
 static int fake_bind(int, const struct sockaddr *, socklen_t);
 static ssize_t fake_sendto(int, const void *, size_t, int,
@@ -32,15 +34,18 @@ static int fake_close(int);
 int radius_program_main(int, char *[]);
 
 #undef getentropy
-#define socket     fake_socket
-#define bind       fake_bind
-#define sendto     fake_sendto
-#define select     fake_select
-#define recvfrom   fake_recvfrom
-#define getentropy fake_getentropy
-#define close      fake_close
-#define main       radius_program_main
+#undef gethostbyname
+#define gethostbyname fake_gethostbyname
+#define socket        fake_socket
+#define bind          fake_bind
+#define sendto        fake_sendto
+#define select        fake_select
+#define recvfrom      fake_recvfrom
+#define getentropy    fake_getentropy
+#define close         fake_close
+#define main          radius_program_main
 #include "../../authprogs/radius.c"
+#undef gethostbyname
 #undef socket
 #undef bind
 #undef sendto
@@ -122,7 +127,8 @@ static struct {
 static unsigned int nqueued, nreceived;
 static struct sockaddr_in t_server, t_bound[T_MAX_SENDS];
 static int nsockets;
-static bool bind_fail;
+static bool bind_fail, interrupt_send;
+static unsigned short failed_port;
 static long wait_seconds;
 
 static bool interrupt_select, interrupt_recv;
@@ -280,6 +286,15 @@ t_build_reply(enum t_reply kind, const unsigned char *req, unsigned char *p)
 /*
 **  Stubs of the system calls used by rad_auth().
 */
+/* All other addresses in the test are numeric. */
+static struct hostent *
+fake_gethostbyname(const char *host)
+{
+    if (strcmp(host, "missing.invalid") != 0)
+        bail("unexpected host lookup");
+    return NULL;
+}
+
 static int
 fake_socket(int domain UNUSED, int type UNUSED, int protocol UNUSED)
 {
@@ -312,11 +327,20 @@ fake_sendto(int fd, const void *buffer, size_t length, int flags UNUSED,
         || length > T_PACKET || length < T_HEADER_LEN
         || address_length != sizeof(t_server))
         bail("unexpected send");
+    memcpy(&t_server, address, sizeof(t_server));
+    if (interrupt_send) {
+        interrupt_send = false;
+        errno = EINTR;
+        return -1;
+    }
+    if (ntohs(t_server.sin_port) == failed_port) {
+        errno = ENETUNREACH;
+        return -1;
+    }
     memcpy(sent[nsent].packet, buffer, length);
     sent[nsent].length = length;
     sent[nsent].socket = fd;
     sent[nsent].local = t_bound[fd - T_SOCKET].sin_addr;
-    memcpy(&t_server, address, sizeof(t_server));
     sent[nsent].port = ntohs(t_server.sin_port);
     if (nsent == 0) {
         if (nqueued + flood_count > T_MAX_QUEUE)
@@ -447,7 +471,8 @@ reset(void)
     flood_count = 0;
     memset(t_bound, 0, sizeof(t_bound));
     nsockets = 0;
-    bind_fail = false;
+    bind_fail = interrupt_send = false;
+    failed_port = 0;
     wait_seconds = -1;
     warn_count = 0;
     last_warn[0] = '\0';
@@ -847,6 +872,71 @@ check_local(unsigned int i, const char *host)
        "request %u has NAS-IP-Address %s", i + 1, host);
 }
 
+/* Server-specific failures must not prevent use of another server. */
+static void
+test_failover(void)
+{
+    rad_config_t primary, backup;
+    char missing[] = "missing.invalid";
+
+    setup(&primary);
+    setup(&backup);
+    primary.next = &backup;
+    backup.radport = 1813;
+
+    reset();
+    backup.radhost = missing;
+    script[0][0] = R_ACCEPT_MA;
+    is_int(0, auth(&primary, "user", "password"),
+           "unresolvable backup: primary still usable");
+    is_int(1812, sent[0].port, "contacted the primary");
+    backup.radhost = t_host;
+
+    reset();
+    primary.radhost = missing;
+    script[0][0] = R_ACCEPT_MA;
+    is_int(0, auth(&primary, "user", "password"),
+           "unresolvable primary: backup still usable");
+    is_int(1813, sent[0].port, "contacted the backup");
+    primary.radhost = t_host;
+
+    reset();
+    primary.lochost = missing;
+    script[0][0] = R_ACCEPT_MA;
+    is_int(0, auth(&primary, "user", "password"),
+           "unresolvable local address: backup still usable");
+    is_int(1813, sent[0].port, "skipped the primary");
+    primary.lochost = t_host;
+
+    reset();
+    interrupt_send = true;
+    script[0][0] = R_ACCEPT_MA;
+    is_int(0, auth(&primary, "user", "password"), "retry interrupted send");
+    is_int(1812, sent[0].port, "retried on the same server");
+    is_int(0, warn_count, "no warning for interrupted send");
+
+    reset();
+    failed_port = 1812;
+    script[0][0] = R_ACCEPT_MA;
+    is_int(0, auth(&primary, "user", "password"),
+           "backup answers after send failure");
+    is_int(1813, sent[0].port, "sent to the backup");
+    is_int(1, warn_count, "reported send failure");
+
+    reset();
+    script[0][0] = R_REJECT_MA;
+    script[1][0] = R_ACCEPT_MA;
+    is_int(-1, auth(&primary, "user", "password"), "primary rejects");
+    is_int(1, nsent, "no failover after a rejection");
+
+    reset();
+    primary.next = NULL;
+    failed_port = 1812;
+    is_int(-2, auth(&primary, "user", "password"),
+           "send failure reported as a communication error");
+    is_int(1, socket_closes, "socket closed after send failures");
+}
+
 /* Skip only servers whose requests cannot be built. */
 static void
 test_servers(void)
@@ -1070,6 +1160,7 @@ main(void)
     test_replies();
     test_flood();
     test_servers();
+    test_failover();
     test_config();
     alarm(0);
     return 0;

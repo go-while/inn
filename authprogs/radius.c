@@ -615,13 +615,29 @@ reply_socket(sending_t *requests, sending_t *request)
     return sock;
 }
 
+/* Resolve a local or remote IPv4 address for one server. */
+static bool
+resolve_host(const char *host, struct in_addr *address)
+{
+    struct hostent *hent;
+
+    if (inet_aton(host, address) == 1)
+        return true;
+    hent = gethostbyname(host);
+    if (hent == NULL)
+        return false;
+    memcpy(address, hent->h_addr_list[0], sizeof(*address));
+    return true;
+}
+
 static int
 rad_auth(rad_config_t *radconfig, char *uname, char *pass)
 {
     char hostname[SMBUF];
     struct sockaddr_in sinl;
     int sock;
-    struct hostent *hent;
+    ssize_t sent;
+    const char *local;
     char *name;
     size_t namelen, passlen, hiddenlen, ma;
     unsigned char hidden[RADIUS_MAX_PASSWORD];
@@ -631,20 +647,13 @@ rad_auth(rad_config_t *radconfig, char *uname, char *pass)
     bool ok;
     int authtries = 3; /* number of times to try reaching the radius server */
     rad_config_t *config;
-    sending_t *reqtop, *sreq, *new;
+    sending_t *reqtop = NULL, *sreq = NULL, *new;
     int code;
     int usable = 0; /* number of servers with a request */
 
-    /* set up the linked list */
-    config = radconfig;
-
-    if (config == NULL) {
+    if (radconfig == NULL) {
         warn("no configuration file");
         return (-2);
-    } else {
-        /* setting sreq to NULL guarantees reqtop will be properly set later */
-        sreq = NULL;
-        reqtop = NULL;
     }
 
     /* The User-Password attribute holds at most 128 octets. */
@@ -655,7 +664,9 @@ rad_auth(rad_config_t *radconfig, char *uname, char *pass)
         return (-2);
     }
 
-    while (config != NULL) {
+    /* Keep a zero-length entry for each skipped server so the lists
+       stay in step when sending the requests. */
+    for (config = radconfig; config != NULL; config = config->next) {
         new = xcalloc(1, sizeof(sending_t));
         new->sock = -1;
 
@@ -672,33 +683,23 @@ rad_auth(rad_config_t *radconfig, char *uname, char *pass)
         memset(&sreq->sinr, '\0', sizeof(sreq->sinr));
         sinl.sin_family = AF_INET;
         sreq->sinr.sin_family = AF_INET;
-        if (config->lochost == NULL) {
+        local = config->lochost;
+        if (local == NULL) {
             if (gethostname(hostname, sizeof(hostname)) != 0) {
-                syswarn("cannot get local hostname");
-                free_requests(reqtop);
-                return (-2);
+                syswarn("cannot get local hostname for RADIUS server %s",
+                        config->radhost);
+                continue;
             }
-            config->lochost = xstrdup(hostname);
+            local = hostname;
         }
-        if (config->lochost) {
-            if (inet_aton(config->lochost, &sinl.sin_addr) != 1) {
-                if ((hent = gethostbyname(config->lochost)) == NULL) {
-                    warn("cannot gethostbyname lochost %s", config->lochost);
-                    free_requests(reqtop);
-                    return (-2);
-                }
-                memcpy(&sinl.sin_addr.s_addr, hent->h_addr,
-                       sizeof(struct in_addr));
-            }
+        if (!resolve_host(local, &sinl.sin_addr)) {
+            warn("cannot resolve lochost %s for RADIUS server %s", local,
+                 config->radhost);
+            continue;
         }
-        if (inet_aton(config->radhost, &sreq->sinr.sin_addr) != 1) {
-            if ((hent = gethostbyname(config->radhost)) == NULL) {
-                warn("cannot gethostbyname radhost %s", config->radhost);
-                free_requests(reqtop);
-                return (-2);
-            }
-            memcpy(&sreq->sinr.sin_addr.s_addr, hent->h_addr_list[0],
-                   sizeof(struct in_addr));
+        if (!resolve_host(config->radhost, &sreq->sinr.sin_addr)) {
+            warn("cannot resolve RADIUS server %s", config->radhost);
+            continue;
         }
 
         if (config->radport)
@@ -739,7 +740,6 @@ rad_auth(rad_config_t *radconfig, char *uname, char *pass)
                  config->radhost, (unsigned long) namelen,
                  RADIUS_MAX_ATTR - 2);
             sreq->length = 0;
-            config = config->next;
             continue;
         }
 
@@ -770,7 +770,6 @@ rad_auth(rad_config_t *radconfig, char *uname, char *pass)
             warn("cannot build RADIUS request for server %s, skipping it",
                  config->radhost);
             sreq->length = 0;
-            config = config->next;
             continue;
         }
 
@@ -784,9 +783,6 @@ rad_auth(rad_config_t *radconfig, char *uname, char *pass)
 
         sreq->sinl = sinl;
         usable++;
-
-        /* Go to the next record in the list */
-        config = config->next;
     }
     memset(hidden, '\0', sizeof(hidden));
     if (usable == 0) {
@@ -808,14 +804,15 @@ rad_auth(rad_config_t *radconfig, char *uname, char *pass)
                 continue;
             }
 
-            /* send out the packet and wait for reply. */
-            if (sendto(sock, sreq->packet, sreq->length, 0,
-                       (struct sockaddr *) &sreq->sinr,
-                       sizeof(struct sockaddr_in))
-                < 0) {
-                syswarn("cannot send auth_reg");
-                free_requests(reqtop);
-                return (-1);
+            do {
+                sent = sendto(sock, sreq->packet, sreq->length, 0,
+                              (struct sockaddr *) &sreq->sinr,
+                              sizeof(sreq->sinr));
+            } while (sent < 0 && errno == EINTR);
+            if (sent < 0) {
+                syswarn("cannot send request to RADIUS server %s:%d",
+                        config->radhost, ntohs(sreq->sinr.sin_port));
+                continue;
             }
 
             code = wait_reply(sock, sreq, config);
