@@ -172,7 +172,9 @@ secrets are no longer copied into fixed buffers.  Requests now include a
 Message-Authenticator attribute, and the new
 I<require-message-authenticator> parameter can require that attribute in
 replies.  When several servers are configured, requests to each server
-now use its own I<lochost> as the source address.
+now use its own I<lochost> as the source address.  B<radius> waits four
+seconds per attempt so that it can retry or contact a backup server
+before B<nnrpd> times out.
 
 =item *
 

@@ -122,6 +122,7 @@ static unsigned int nqueued, nreceived;
 static struct sockaddr_in t_server, t_bound[T_MAX_SENDS];
 static int nsockets;
 static bool bind_fail;
+static long wait_seconds;
 
 static bool interrupt_select, interrupt_recv;
 static unsigned int random_calls, random_fail, socket_closes;
@@ -341,14 +342,17 @@ fake_sendto(int fd, const void *buffer, size_t length, int flags UNUSED,
 
 static int
 fake_select(int nfds UNUSED, fd_set *r UNUSED, fd_set *w UNUSED,
-            fd_set *e UNUSED, struct timeval *timeout UNUSED)
+            fd_set *e UNUSED, struct timeval *timeout)
 {
     if (interrupt_select) {
         interrupt_select = false;
         errno = EINTR;
         return -1;
     }
-    return nreceived < nqueued ? 1 : 0;
+    if (nreceived < nqueued)
+        return 1;
+    wait_seconds = (long) timeout->tv_sec;
+    return 0;
 }
 
 static ssize_t
@@ -443,6 +447,7 @@ reset(void)
     memset(t_bound, 0, sizeof(t_bound));
     nsockets = 0;
     bind_fail = false;
+    wait_seconds = -1;
     warn_count = 0;
     last_warn[0] = '\0';
 }
@@ -779,6 +784,8 @@ test_replies(void)
     result = auth(&config, "user", "password");
     is_int(0, result, "retry after a discarded reply: accepted");
     is_int(2, nsent, "retry after a discarded reply: sent twice");
+    ok(wait_seconds >= 0 && wait_seconds < 5,
+       "discarded reply: retry before nnrpd times out");
     ok(sent[0].length == sent[1].length
            && memcmp(sent[0].packet, sent[1].packet, sent[0].length) == 0,
        "retry after a discarded reply: same request");
@@ -887,6 +894,9 @@ test_servers(void)
     result = auth(&primary, "user", "password");
     is_int(0, result, "two servers: backup answers after primary timeout");
     is_int(2, nsent, "two servers: tried the backup");
+    ok(wait_seconds >= 0 && wait_seconds < 5,
+       "silent primary: try the backup before nnrpd times out");
+    is_int(1, warn_count, "report the timeout to nnrpd before the next wait");
     is_int(1, nsockets, "same local address uses one socket");
     is_int(1, socket_closes, "shared socket closed once");
 
