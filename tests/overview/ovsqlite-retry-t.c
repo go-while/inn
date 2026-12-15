@@ -1,6 +1,7 @@
 /* Test the listener and transaction deadlines with a controlled clock. */
 
 #include "portable/system.h"
+#include "portable/clock.h"
 #include "portable/socket.h"
 #ifdef HAVE_SYS_SELECT_H
 #    include <sys/select.h>
@@ -29,14 +30,13 @@ int server_main(int, char **);
 
 #    undef accept
 #    undef select
-#    undef gettimeofday
-#    define accept               fail_accept
-#    define select               record_wait
-#    define gettimeofday(tv, tz) (*(tv) = tick)
-#    define main                 server_main
+#    define accept             fail_accept
+#    define select             record_wait
+#    define inn_deadline_now() tick
+#    define main               server_main
 #    include "../../storage/ovsqlite/ovsqlite-server.c"
 #    undef main
-#    undef gettimeofday
+#    undef inn_deadline_now
 #    undef select
 #    undef accept
 
