@@ -14,6 +14,7 @@
 #include "portable/system.h"
 #include "portable/clock.h"
 #include "portable/socket.h"
+#include <errno.h>
 #include <netdb.h>
 #if HAVE_SYS_SELECT_H
 #    include <sys/select.h>
@@ -37,6 +38,13 @@ static int fake_close(int);
 int radius_program_main(int, char *[]);
 
 static struct timeval tick, wall;
+
+/* Exercise both receive errors in the private copy of radius.c even on
+   systems where they normally have the same value. */
+#if EWOULDBLOCK == EAGAIN
+#    undef EWOULDBLOCK
+#    define EWOULDBLOCK (-1)
+#endif
 
 #undef gettimeofday
 #define gettimeofday(tv, tz) (*(tv) = wall)
@@ -797,6 +805,25 @@ test_lengths(void)
        "empty password: 16-octet User-Password");
 }
 
+/* select reports readiness a second before a reply is available. */
+static void
+test_spurious_readiness(int error, const char *name)
+{
+    rad_config_t config;
+
+    reset();
+    setup(&config);
+    recv_error = error;
+    script[0][0] = R_ACCEPT_MA;
+    is_int(0, auth(&config, "user", "password"),
+           "%s: accept a reply after spurious readiness", name);
+    ok(nonblocking[0], "%s: reply socket is nonblocking", name);
+    ok(last_timeout.tv_sec == 3 && last_timeout.tv_usec == 0,
+       "%s: three seconds left on the original deadline", name);
+    is_int(1, nsent, "%s: no retransmission", name);
+    is_int(0, warn_count, "%s: no warning for spurious readiness", name);
+}
+
 static void
 test_replies(void)
 {
@@ -879,18 +906,8 @@ test_replies(void)
     is_int(1, nsent, "no retransmission after EINTR");
     is_int(0, warn_count, "no warning for interrupted calls");
 
-    /* select reports readiness a second before a reply is available. */
-    reset();
-    setup(&config);
-    recv_error = EAGAIN;
-    script[0][0] = R_ACCEPT_MA;
-    is_int(0, auth(&config, "user", "password"),
-           "accept a reply after spurious readiness");
-    ok(nonblocking[0], "reply socket is nonblocking");
-    ok(last_timeout.tv_sec == 3 && last_timeout.tv_usec == 0,
-       "three seconds left on the original deadline after EAGAIN");
-    is_int(1, nsent, "no retransmission after EAGAIN");
-    is_int(0, warn_count, "no warning for spurious readiness");
+    test_spurious_readiness(EAGAIN, "EAGAIN");
+    test_spurious_readiness(EWOULDBLOCK, "EWOULDBLOCK");
 
     /* A clock change during an interrupted wait must not delay a retry. */
     reset();
