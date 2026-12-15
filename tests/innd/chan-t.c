@@ -68,7 +68,7 @@ main(void)
     int fd;
     CHANNEL *cp;
 
-    test_init(36);
+    test_init(38);
     initialize();
     message_handlers_notice(0);
 
@@ -102,7 +102,6 @@ writedone(CHANNEL *cp)
 {
     CHANNEL *newcp;
     int fd;
-    time_t now;
 
     ok(5, true);
     ok_int(6, cp->Out.left, 0);
@@ -117,8 +116,7 @@ writedone(CHANNEL *cp)
     newcp = CHANcreate(fd, CTany, CSgetbody, reader, NULL);
     RCHANadd(newcp);
     ok(7, !CHANsleeping(newcp));
-    now = time(NULL);
-    SCHANadd(cp, now + 60, &Now, wakeup, xstrdup("some random text"));
+    SCHANadd(cp, 60, &Now, wakeup, xstrdup("some random text"));
     ok(8, CHANsleeping(cp));
 }
 
@@ -275,8 +273,14 @@ test_close_nntp(void)
     cp = CHANcreate(fd, CTnntp, CSgetcmd, reader, NULL);
     buffer_set(&cp->Data.Headers, "Path: test\n", strlen("Path: test\n"));
     ok(34, cp->Data.Headers.data != NULL);
+    SCHANadd(cp, 60, NULL, wakeup, NULL);
+    Now.tv_sec -= 300;
+    ok(35, CHANidle(cp) == 0 && cp->LastActive == Now.tv_sec + 300);
+    ok(36, CHANwaketime(cp) == Now.tv_sec + 60);
+    Now.tv_sec += 300;
+    SCHANremove(cp);
     CHANclose(cp, "test nntp");
-    ok(35, cp->Data.Headers.data == NULL);
-    ok(36, cp->Data.Headers.size == 0 && cp->Data.Headers.used == 0
+    ok(37, cp->Data.Headers.data == NULL);
+    ok(38, cp->Data.Headers.size == 0 && cp->Data.Headers.used == 0
                && cp->Data.Headers.left == 0);
 }
