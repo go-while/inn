@@ -140,10 +140,12 @@ static struct {
 static unsigned int nqueued, nreceived;
 static struct sockaddr_in t_server, t_bound[T_MAX_SENDS];
 static int nsockets;
+static bool socket_open[T_MAX_SENDS];
 static bool nonblocking[T_MAX_SENDS];
 static bool nonblocking_fail, bind_fail, interrupt_send;
 static unsigned short failed_port;
 static struct timeval last_timeout;
+static bool first_timed_out;
 
 static bool interrupt_select;
 static int recv_error;
@@ -153,7 +155,7 @@ static size_t random_used;
 static unsigned int random_counter;
 
 /* Warnings of the program. */
-static unsigned int warn_count;
+static unsigned int warn_count, sends_at_warning;
 static char last_warn[256];
 
 
@@ -318,6 +320,7 @@ fake_socket(int domain UNUSED, int type UNUSED, int protocol UNUSED)
 {
     if (nsockets >= T_MAX_SENDS)
         bail("too many sockets");
+    socket_open[nsockets] = true;
     return T_SOCKET + nsockets++;
 }
 
@@ -400,9 +403,8 @@ static int
 fake_select(int nfds UNUSED, fd_set *r UNUSED, fd_set *w UNUSED,
             fd_set *e UNUSED, struct timeval *timeout)
 {
-    /* Keep the last wait on the first attempt, even if a retry follows. */
-    if (nsent == 1)
-        last_timeout = *timeout;
+    bool ready = nreceived < nqueued;
+
     if (interrupt_select) {
         interrupt_select = false;
         /* 750 ms pass while the wall clock steps back 30 seconds. */
@@ -411,7 +413,12 @@ fake_select(int nfds UNUSED, fd_set *r UNUSED, fd_set *w UNUSED,
         errno = EINTR;
         return -1;
     }
-    return nreceived < nqueued ? 1 : 0;
+    /* Keep the result and timeout of the last wait before a retry. */
+    if (nsent == 1) {
+        last_timeout = *timeout;
+        first_timed_out = !ready;
+    }
+    return ready ? 1 : 0;
 }
 
 static ssize_t
@@ -468,10 +475,12 @@ fake_getentropy(void *buffer, size_t length)
 static int
 fake_close(int fd)
 {
-    if (fd >= T_SOCKET && fd < T_SOCKET + nsockets)
-        socket_closes++;
-    else
+    if (fd < T_SOCKET || fd >= T_SOCKET + nsockets)
         bail("unexpected close of %d", fd);
+    if (!socket_open[fd - T_SOCKET])
+        bail("socket %d closed twice", fd);
+    socket_open[fd - T_SOCKET] = false;
+    socket_closes++;
     return 0;
 }
 
@@ -480,7 +489,7 @@ fake_close(int fd)
 **  Helpers of the tests.
 */
 
-/* Warning handler: counts the warnings and keeps the last one. */
+/* Record when the last warning was issued relative to the requests. */
 static void t_warn(size_t, const char *, va_list, int)
     __attribute__((__format__(printf, 2, 0)));
 
@@ -488,6 +497,7 @@ static void
 t_warn(size_t len UNUSED, const char *format, va_list args, int err UNUSED)
 {
     warn_count++;
+    sends_at_warning = nsent;
     vsnprintf(last_warn, sizeof(last_warn), format, args);
 }
 
@@ -513,7 +523,8 @@ reset(void)
     tick = (struct timeval) {10, 500000};
     wall = (struct timeval) {1000, 500000};
     last_timeout = (struct timeval) {-1, 0};
-    warn_count = 0;
+    first_timed_out = false;
+    warn_count = sends_at_warning = 0;
     last_warn[0] = '\0';
 }
 
@@ -545,12 +556,17 @@ static int
 auth(rad_config_t *config, const char *user, const char *password)
 {
     char u[512], p[512];
+    int i, result;
 
     if (strlen(user) >= sizeof(u) || strlen(password) >= sizeof(p))
         bail("test string too long");
     strlcpy(u, user, sizeof(u));
     strlcpy(p, password, sizeof(p));
-    return rad_auth(config, u, p);
+    result = rad_auth(config, u, p);
+    for (i = 0; i < nsockets; i++)
+        if (socket_open[i])
+            bail("socket %d left open", T_SOCKET + i);
+    return result;
 }
 
 /* Whether the attributes of a packet are well-formed. */
@@ -893,8 +909,9 @@ test_replies(void)
     result = auth(&config, "user", "password");
     is_int(0, result, "retry after a discarded reply: accepted");
     is_int(2, nsent, "retry after a discarded reply: sent twice");
-    ok(last_timeout.tv_sec >= 0 && last_timeout.tv_sec < 5,
-       "discarded reply: retry before nnrpd times out");
+    ok(first_timed_out, "discarded reply: wait for timeout before retrying");
+    ok(last_timeout.tv_sec == 4 && last_timeout.tv_usec == 0,
+       "discarded reply: four-second wait before retry");
     ok(sent[0].length == sent[1].length
            && memcmp(sent[0].packet, sent[1].packet, sent[0].length) == 0,
        "retry after a discarded reply: same request");
@@ -1079,9 +1096,12 @@ test_servers(void)
     ok(password_ok(sent[1].packet, sent[1].length, "two password blocks", 32,
                    t_backup_secret),
        "backup User-Password uses its full secret for both blocks");
-    ok(last_timeout.tv_sec >= 0 && last_timeout.tv_sec < 5,
-       "silent primary: try the backup before nnrpd times out");
-    is_int(1, warn_count, "report the timeout to nnrpd before the next wait");
+    ok(first_timed_out, "silent primary: wait for timeout before failover");
+    ok(last_timeout.tv_sec == 4 && last_timeout.tv_usec == 0,
+       "silent primary: four-second wait before failover");
+    is_int(1, warn_count, "silent primary: one warning");
+    is_int(1, sends_at_warning,
+           "report the timeout before sending to the backup");
     is_int(1, nsockets, "same local address uses one socket");
     is_int(1, socket_closes, "shared socket closed once");
 
