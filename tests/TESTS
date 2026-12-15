@@ -51,6 +51,7 @@ lib/dbz
 lib/dispatch
 lib/fdflag
 lib/getaddrinfo
+lib/getentropy
 lib/getnameinfo
 lib/hash
 lib/hashtab
