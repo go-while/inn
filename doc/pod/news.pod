@@ -292,9 +292,10 @@ and discard trailing bytes.
 
 B<innd> now uses elapsed time for channel inactivity, feed retries
 and the I<wipcheck> and I<wipexpire> intervals for incoming articles.
-B<innfeed> uses it for queued timers, peer address lookups and backlog
-rotation.  On systems with a monotonic clock, adjusting the system
-clock no longer shortens or extends these waits.
+B<innfeed> uses it for queued timers, deferred article retries, peer
+address lookups and backlog rotation.  On systems with a monotonic
+clock, adjusting the system clock no longer shortens or extends these
+waits.
 
 =item *
 
