@@ -64,14 +64,18 @@ int
 main(void)
 {
 #ifdef HAVE_CLOCK_MONOTONIC
-    plan(16);
+    plan(17);
     alarm(10);
     is_function_output(initial_failure, NULL, 0, "0 0 1 0\n",
                        "first clock failure selects the fallback");
     alarm(0);
 #else
-    plan(12);
+    plan(13);
 #endif
+    ok(inn_elapsed_msec((struct timeval) {1, 999500},
+                        (struct timeval) {2, 1000})
+           == 1,
+       "subtract before rounding to milliseconds");
     check_time(0, 0, "first reading sets the origin");
     check_time(0, 0, "identical readings leave the clock unchanged");
 #ifdef HAVE_CLOCK_MONOTONIC
