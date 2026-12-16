@@ -45,6 +45,7 @@ static const char *const timer_name[] = {
 
 /* Global data about the channels. */
 struct channels {
+    time_t tick; /* Elapsed seconds at the last update of Now. */
     fd_set read_set;
     fd_set sleep_set;
     fd_set write_set;
@@ -151,6 +152,7 @@ CHANsetup(int count)
     int i;
 
     CHANshutdown();
+    channels.tick = inn_deadline_now().tv_sec;
     channels.table_size = count;
     channels.table = xmalloc(count * sizeof(CHANNEL));
 
@@ -231,7 +233,7 @@ CHANcreate(int fd, enum channel_type type, enum channel_state state,
     cp->WriteDone = write_done;
     cp->Started = Now.tv_sec;
     cp->Started_checkpoint = Now.tv_sec;
-    cp->LastActive = Now.tv_sec;
+    CHANactivity(cp);
     cp->In = in;
     cp->Out = out;
     cp->Tracing = Tracing;
@@ -270,6 +272,41 @@ CHANcreate(int fd, enum channel_type type, enum channel_state state,
 }
 
 
+/* Keep the calendar timestamp for reports and measure intervals against
+   the same elapsed clock throughout one pass through the channel list. */
+void
+CHANactivity(CHANNEL *cp)
+{
+    cp->LastActive = Now.tv_sec;
+    cp->LastActiveTick = channels.tick;
+}
+
+
+/* Elapsed seconds at the start of this pass through the event loop. */
+time_t
+CHANtick(void)
+{
+    return channels.tick;
+}
+
+
+time_t
+CHANidle(const CHANNEL *cp)
+{
+    return channels.tick - cp->LastActiveTick;
+}
+
+
+/* Project the remaining delay onto the current wall clock for display. */
+time_t
+CHANwaketime(const CHANNEL *cp)
+{
+    if (cp->WakeTick <= channels.tick)
+        return 0;
+    return Now.tv_sec + (cp->WakeTick - channels.tick);
+}
+
+
 /*
 **  Start or stop tracing a channel.  If we're turning on tracing, dump a
 **  bunch of information about that particular channel.
@@ -292,7 +329,7 @@ CHANtracing(CHANNEL *cp, bool flag)
                (unsigned long) cp->LastActive, (unsigned long) cp->NextLog);
         if (FD_ISSET(cp->fd, &channels.sleep_set))
             notice("%s trace sleeping %lu %p", name,
-                   (unsigned long) cp->Waketime, (void *) cp->Waker);
+                   (unsigned long) CHANwaketime(cp), (void *) cp->Waker);
         if (FD_ISSET(cp->fd, &channels.read_set))
             notice("%s trace reading %lu %s", name,
                    (unsigned long) cp->In.used,
@@ -704,7 +741,7 @@ CHANreading(CHANNEL *cp)
 **  must be NULL or allocated memory, since it will be freed later.
 */
 void
-SCHANadd(CHANNEL *cp, time_t wake, void *event, innd_callback_func waker,
+SCHANadd(CHANNEL *cp, time_t delay, void *event, innd_callback_func waker,
          void *arg)
 {
     if (!CHANsleeping(cp)) {
@@ -713,7 +750,7 @@ SCHANadd(CHANNEL *cp, time_t wake, void *event, innd_callback_func waker,
     }
     if (cp->fd > channels.max_sleep_fd)
         channels.max_sleep_fd = cp->fd;
-    cp->Waketime = wake;
+    cp->WakeTick = channels.tick + delay;
     cp->Waker = waker;
     if (cp->Argument != arg) {
         free(cp->Argument);
@@ -733,7 +770,7 @@ SCHANremove(CHANNEL *cp)
         return;
     FD_CLR(cp->fd, &channels.sleep_set);
     channels.sleep_count--;
-    cp->Waketime = 0;
+    cp->WakeTick = 0;
 
     /* If this was the highest descriptor, get a new highest. */
     CHANresetlastsleeping(cp->fd);
@@ -763,7 +800,7 @@ SCHANwakeup(void *event)
 
     for (cp = channels.table, i = channels.table_size; --i >= 0; cp++)
         if (cp->Type != CTfree && cp->Event == event && CHANsleeping(cp))
-            cp->Waketime = 0;
+            cp->WakeTick = 0;
 }
 
 
@@ -1056,7 +1093,7 @@ CHANwritesleep(CHANNEL *cp, const char *name)
         }
     delay = bad * innconf->blockbackoff;
     warn("%s blocked sleeping %lu", name, delay);
-    SCHANadd(cp, Now.tv_sec + delay, NULL, CHANwakeup, NULL);
+    SCHANadd(cp, delay, NULL, CHANwakeup, NULL);
 }
 
 
@@ -1216,7 +1253,7 @@ CHANhandle_read(CHANNEL *cp)
         cp->fd = -1;
         return;
     }
-    cp->LastActive = Now.tv_sec;
+    CHANactivity(cp);
     (*cp->Reader)(cp);
 
     /* Check and see if the buffer is grossly overallocated and shrink if
@@ -1259,7 +1296,7 @@ CHANhandle_write(CHANNEL *cp)
         WCHANremove(cp);
         return;
     }
-    cp->LastActive = Now.tv_sec;
+    CHANactivity(cp);
     count = CHANwrite(cp->fd, &bp->data[bp->used], bp->left);
     if (count <= 0) {
         oerrno = errno;
@@ -1281,8 +1318,7 @@ CHANhandle_write(CHANNEL *cp)
         } else if (cp->BadWrites >= innconf->badiocount) {
             warn("%s sleeping", name);
             WCHANremove(cp);
-            SCHANadd(cp, Now.tv_sec + innconf->pauseretrytime, NULL,
-                     CHANwakeup, NULL);
+            SCHANadd(cp, innconf->pauseretrytime, NULL, CHANwakeup, NULL);
         }
     } else {
         cp->BadWrites = 0;
@@ -1321,7 +1357,8 @@ CHANreadloop(void)
 
     STATUSinit();
     gettimeofday(&Now, NULL);
-    last_sync = Now.tv_sec;
+    channels.tick = inn_deadline_now().tv_sec;
+    last_sync = channels.tick;
 
     while (1) {
         bool scan_all;
@@ -1391,13 +1428,14 @@ CHANreadloop(void)
 
         /* Update the "reasonably accurate" time. */
         gettimeofday(&Now, NULL);
-        if (Now.tv_sec > last_sync + TimeOut.tv_sec) {
+        channels.tick = inn_deadline_now().tv_sec;
+        if (channels.tick > last_sync + TimeOut.tv_sec) {
             HISsync(History);
             if (ICDactivedirty != 0) {
                 ICDwriteactive();
                 ICDactivedirty = 0;
             }
-            last_sync = Now.tv_sec;
+            last_sync = channels.tick;
         }
 
         /* If no channels are active, flush and skip if nobody's sleeping. */
@@ -1458,7 +1496,7 @@ CHANreadloop(void)
 
             /* Coming off a sleep? */
             if (FD_ISSET(fd, &channels.sleep_set)
-                && cp->Waketime <= Now.tv_sec) {
+                && cp->WakeTick <= channels.tick) {
                 if (cp->Type == CTfree) {
                     warn("%s %d free but was in SMASK", CHANname(cp), fd);
                     FD_CLR(fd, &channels.sleep_set);
@@ -1467,7 +1505,7 @@ CHANreadloop(void)
                     close(fd);
                     cp->fd = -1;
                 } else {
-                    cp->LastActive = Now.tv_sec;
+                    CHANactivity(cp);
                     SCHANremove(cp);
                     if (cp->Waker != NULL) {
                         (*cp->Waker)(cp);
@@ -1481,18 +1519,16 @@ CHANreadloop(void)
             }
 
             /* Toss CTreject channel early if it's inactive. */
-            if (cp->Type == CTreject
-                && cp->LastActive + REJECT_TIMEOUT < Now.tv_sec) {
+            if (cp->Type == CTreject && CHANidle(cp) > REJECT_TIMEOUT) {
                 name = CHANname(cp);
                 notice("%s timeout reject", name);
                 CHANclose(cp, name);
             }
 
             /* Has this channel been inactive very long? */
-            if (cp->Type == CTnntp
-                && cp->LastActive + cp->NextLog < Now.tv_sec) {
+            if (cp->Type == CTnntp && CHANidle(cp) > cp->NextLog) {
                 name = CHANname(cp);
-                silence = Now.tv_sec - cp->LastActive;
+                silence = CHANidle(cp);
                 cp->NextLog += innconf->chaninacttime;
                 notice("%s inactive %lu", name, silence / 60L);
                 if (silence > innconf->peertimeout) {

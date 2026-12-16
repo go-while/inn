@@ -20,6 +20,7 @@ static void reader(CHANNEL *cp UNUSED);
 static void writedone(CHANNEL *cp UNUSED);
 static void wakeup(CHANNEL *cp UNUSED);
 static void test_close_nntp(void);
+static void test_wip(void);
 
 static struct buffer original_input;
 
@@ -68,7 +69,7 @@ main(void)
     int fd;
     CHANNEL *cp;
 
-    test_init(36);
+    test_init(41);
     initialize();
     message_handlers_notice(0);
 
@@ -102,7 +103,6 @@ writedone(CHANNEL *cp)
 {
     CHANNEL *newcp;
     int fd;
-    time_t now;
 
     ok(5, true);
     ok_int(6, cp->Out.left, 0);
@@ -117,8 +117,7 @@ writedone(CHANNEL *cp)
     newcp = CHANcreate(fd, CTany, CSgetbody, reader, NULL);
     RCHANadd(newcp);
     ok(7, !CHANsleeping(newcp));
-    now = time(NULL);
-    SCHANadd(cp, now + 60, &Now, wakeup, xstrdup("some random text"));
+    SCHANadd(cp, 60, &Now, wakeup, xstrdup("some random text"));
     ok(8, CHANsleeping(cp));
 }
 
@@ -252,6 +251,7 @@ wakeup(CHANNEL *cp)
     test_compaction();
     test_xbatch_size();
     test_close_nntp();
+    test_wip();
     CHANshutdown();
     unlink("output");
     exit(0);
@@ -275,8 +275,43 @@ test_close_nntp(void)
     cp = CHANcreate(fd, CTnntp, CSgetcmd, reader, NULL);
     buffer_set(&cp->Data.Headers, "Path: test\n", strlen("Path: test\n"));
     ok(34, cp->Data.Headers.data != NULL);
+    SCHANadd(cp, 60, NULL, wakeup, NULL);
+    Now.tv_sec -= 300;
+    ok(35, CHANidle(cp) == 0 && cp->LastActive == Now.tv_sec + 300);
+    ok(36, CHANwaketime(cp) == Now.tv_sec + 60);
+    Now.tv_sec += 300;
+    SCHANremove(cp);
     CHANclose(cp, "test nntp");
-    ok(35, cp->Data.Headers.data == NULL);
-    ok(36, cp->Data.Headers.size == 0 && cp->Data.Headers.used == 0
+    ok(37, cp->Data.Headers.data == NULL);
+    ok(38, cp->Data.Headers.size == 0 && cp->Data.Headers.used == 0
                && cp->Data.Headers.left == 0);
+}
+
+
+/* Clock changes must neither release a new offer nor keep an old one
+   reserved.  The same channel retains the reservation until expiry. */
+static void
+test_wip(void)
+{
+    const char *id = "<wip@example.com>";
+    CHANNEL owner;
+    CHANNEL peer;
+    WIP *wp;
+
+    memset(&owner, 0, sizeof(owner));
+    memset(&peer, 0, sizeof(peer));
+    WIPnew(id, &owner);
+    Now.tv_sec += 3600;
+    ok(39, WIPinprogress(id, &peer, true));
+    WIPfree(WIPbyid(id));
+    Now.tv_sec -= 3600;
+
+    wp = WIPnew(id, &owner);
+    wp->StartTick -= innconf->wipcheck;
+    Now.tv_sec -= 3600;
+    ok(40, !WIPinprogress(id, &peer, true) && WIPbyid(id)->Chan == &owner);
+    wp->StartTick -= innconf->wipexpire - innconf->wipcheck + 1;
+    ok(41, !WIPinprogress(id, &peer, true) && WIPbyid(id)->Chan == &peer);
+    WIPfree(WIPbyid(id));
+    Now.tv_sec += 3600;
 }
