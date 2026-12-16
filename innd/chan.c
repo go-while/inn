@@ -1406,6 +1406,9 @@ CHANreadloop(void)
     unsigned long silence;
     const char *name;
     time_t last_sync;
+#ifdef HAVE_LIBEVENT
+    int64_t deadline = 0;
+#endif
     int fd = 0;
 
     STATUSinit();
@@ -1434,6 +1437,19 @@ CHANreadloop(void)
         }
 
         scan_all = channels.next_hold != 0 && CHANholdtimeout(&tv);
+#ifdef HAVE_LIBEVENT
+        /* Preserve the original deadline across internal libevent wakes.
+           A newly scheduled hold or timer may shorten the wait. */
+        {
+            struct timeval start = inn_deadline_now();
+            int64_t now = (int64_t) start.tv_sec * 1000000 + start.tv_usec;
+            int64_t end = now + (int64_t) tv.tv_sec * 1000000 + tv.tv_usec;
+
+            if (deadline == 0 || deadline > end)
+                deadline = end;
+            tv = inn_timeval_from_usec(deadline > now ? deadline - now : 0);
+        }
+#endif
         rdfds = channels.read_set;
         wrfds = channels.write_set;
 
@@ -1477,6 +1493,9 @@ CHANreadloop(void)
             continue;
         }
 
+#ifdef HAVE_LIBEVENT
+        deadline = 0;
+#endif
         STATUSmainloophook();
 
         /* Update the "reasonably accurate" time. */

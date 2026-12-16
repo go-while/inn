@@ -7,6 +7,7 @@
 #    include "inn/innconf.h"
 #    include "inn/messages.h"
 #    include "portable/socket.h"
+#    include "tls-key.h"
 #    include <openssl/err.h>
 #    include <openssl/x509v3.h>
 
@@ -45,14 +46,31 @@ fail:
     return NULL;
 }
 
+/* Keep the first cause and discard secondary errors before the next
+   operation, including errors left by the crypto provider. */
+const char *
+feed_tls_error(void)
+{
+    unsigned long error = ERR_get_error();
+
+    ERR_clear_error();
+    return error == 0 ? "TLS setup failed" : ERR_error_string(error, NULL);
+}
+
 void
 feed_tls_server(void)
 {
-    SSL_CTX *ctx = make_context(true);
+    SSL_CTX *ctx;
+
+    if (!tls_key_readable(innconf->tlskeyfile))
+        die("feed TLS key %s must be a readable regular file with no world "
+            "permissions",
+            innconf->tlskeyfile);
+    ERR_clear_error();
+    ctx = make_context(true);
 
     if (ctx == NULL)
-        die("cannot initialize feed TLS: %s",
-            ERR_error_string(ERR_get_error(), NULL));
+        die("cannot initialize feed TLS: %s", feed_tls_error());
     SSL_CTX_free(server);
     server = ctx;
 }

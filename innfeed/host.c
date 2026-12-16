@@ -2611,14 +2611,7 @@ hostDetails(scope *s, char *name, bool isDefault, FILE *fp)
            inherit);
     GETINT(s, fp, "max-queue-size", 1, LONG_MAX, NOTREQ, p->maxChecks,
            inherit);
-    v = findValue(s, "tls", inherit);
-    if (v != NULL && v->type != boolval)
-        die("innfeed.conf: tls must be a boolean");
     GETBOOL(s, fp, "tls", NOTREQ, p->tls, inherit);
-#ifndef HAVE_FEED_TLS
-    if (p->tls)
-        die("innfeed.conf: tls requires libevent and OpenSSL");
-#endif
     GETBOOL(s, fp, "streaming", NOTREQ, p->wantStreaming, inherit);
     GETBOOL(s, fp, "drop-deferred", NOTREQ, p->dropDeferred, inherit);
     GETBOOL(s, fp, "min-queue-connection", NOTREQ, p->minQueueCxn, inherit);

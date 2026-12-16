@@ -61,8 +61,11 @@ transfer(int from, int to, const char *message)
             FD_SET(from, &writes);
         if (received < length)
             FD_SET(to, &reads);
-        if (feed_wait(n, &reads, &writes, NULL, &timeout) < 0)
+        if (feed_wait(n, &reads, &writes, NULL, &timeout) < 0) {
+            if (errno == EINTR)
+                continue;
             sysbail("feed_wait failed");
+        }
         if (FD_ISSET(to, &reads)) {
             count = feed_tls_read(to, data, sizeof(data));
             if (count <= 0 || (size_t) count > length - received
@@ -116,6 +119,18 @@ main(void)
     alarm(20);
     plan_lazy();
     test_readiness();
+#ifdef HAVE_LIBEVENT
+    {
+        fd_set reads, writes;
+        struct timeval timeout = {3, 0};
+
+        FD_ZERO(&reads);
+        FD_ZERO(&writes);
+        errno = 0;
+        ok(feed_wait(0, &reads, &writes, NULL, &timeout) < 0 && errno == EINTR,
+           "the signal check does not expire the innd idle timer");
+    }
+#endif
 #if defined(HAVE_FEED_TLS) && defined(HAVE_UNIX_DOMAIN_SOCKETS)
     {
         static struct innconf config;
@@ -128,16 +143,19 @@ main(void)
                    " -subj /CN=localhost -addext"
                    " subjectAltName=DNS:localhost,IP:127.0.0.1"
                    " -keyout key.pem -out cert.pem >/dev/null 2>&1")
-            != 0)
-            bail("cannot create temporary test certificate");
-        innconf = &config;
-        config.tlscertfile = config.tlscafile = (char *) "cert.pem";
-        config.tlskeyfile = (char *) "key.pem";
-        feed_tls_server();
-        test_tls("localhost", true);
-        test_tls("wrong.invalid", false);
-        test_tls("127.0.0.1", true);
-        test_tls("127.0.0.2", false);
+            != 0) {
+            skip(
+                "cannot generate a test certificate with openssl req -addext");
+        } else {
+            innconf = &config;
+            config.tlscertfile = config.tlscafile = (char *) "cert.pem";
+            config.tlskeyfile = (char *) "key.pem";
+            feed_tls_server();
+            test_tls("localhost", true);
+            test_tls("wrong.invalid", false);
+            test_tls("127.0.0.1", true);
+            test_tls("127.0.0.2", false);
+        }
         unlink("key.pem");
         unlink("cert.pem");
         if (chdir("..") < 0 || rmdir(directory) < 0)

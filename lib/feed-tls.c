@@ -57,6 +57,9 @@ state_changed(struct bufferevent *bev, short flags, void *data)
         evtimer_del(s->deadline);
     } else if (flags & (BEV_EVENT_ERROR | BEV_EVENT_EOF | BEV_EVENT_TIMEOUT)) {
         error = bufferevent_get_openssl_error(bev);
+        while (bufferevent_get_openssl_error(bev) != 0)
+            continue;
+        ERR_clear_error();
         if (error != 0 || !s->connected)
             warn("feed TLS failure on fd %d: %s", bufferevent_getfd(bev),
                  error ? ERR_error_string(error, NULL) : "connection closed");
@@ -96,6 +99,7 @@ feed_tls_start(int fd, const char *peer)
         return false;
     feed_forget(fd);
     s = sessions[fd] = xcalloc(1, sizeof(*s));
+    ERR_clear_error();
     s->ssl = feed_tls_session(peer);
     if (s->ssl == NULL)
         goto fail;
@@ -115,8 +119,7 @@ feed_tls_start(int fd, const char *peer)
     return true;
 
 fail:
-    warn("cannot start feed TLS on fd %d: %s", fd,
-         ERR_error_string(ERR_get_error(), NULL));
+    warn("cannot start feed TLS on fd %d: %s", fd, feed_tls_error());
     feed_tls_free(fd);
     return false;
 }

@@ -480,21 +480,6 @@ RCreader(CHANNEL *cp)
         return;
     }
 
-#ifdef HAVE_FEED_TLS
-    if (innconf->feedtlsport != 0) {
-        struct sockaddr_storage local;
-        socklen_t len = sizeof(local);
-
-        /* Classify socket-activated listeners the same way as our own. */
-        if (getsockname(fd, (struct sockaddr *) &local, &len) < 0
-            || (network_sockaddr_port((const struct sockaddr *) &local)
-                    == innconf->feedtlsport
-                && !feed_tls_start(fd, NULL))) {
-            close(fd);
-            return;
-        }
-    }
-#endif
     RCaccept(fd, &remote);
 }
 
@@ -514,6 +499,36 @@ RCaccept(int fd, const struct sockaddr_storage *remote)
     CHANNEL tempchan;
     char buff[SMBUF];
     char addr[INET6_ADDRSTRLEN];
+
+    for (rp = RCpeerlist, i = RCnpeerlist; i > 0; rp++, i--)
+        if (network_sockaddr_equal((struct sockaddr *) &rp->Address,
+                                   (const struct sockaddr *) remote))
+            break;
+    if (i == 0)
+        rp = NULL;
+    name = rp == NULL ? NULL : rp->Name;
+
+#ifdef HAVE_FEED_TLS
+    if (innconf->feedtlsport != 0) {
+        struct sockaddr_storage local;
+        socklen_t len = sizeof(local);
+
+        /* Classify socket-activated listeners the same way as our own.
+           Only admitted peers may consume a TLS handshake. */
+        if (getsockname(fd, (struct sockaddr *) &local, &len) < 0) {
+            close(fd);
+            return;
+        }
+        if (network_sockaddr_port((const struct sockaddr *) &local)
+            == innconf->feedtlsport) {
+            if ((rp == NULL ? !AnyIncoming : rp->Skip)
+                || !feed_tls_start(fd, NULL)) {
+                close(fd);
+                return;
+            }
+        }
+    }
+#endif
 
     /* If RemoteTimer is not zero, then check the limits on incoming
        connections on a total and per host basis.
@@ -605,17 +620,9 @@ RCaccept(int fd, const struct sockaddr_storage *remote)
         return;
     }
 
-    /* See if it's one of our servers. */
-    for (name = NULL, rp = RCpeerlist, i = RCnpeerlist; --i >= 0; rp++)
-        if (network_sockaddr_equal((struct sockaddr *) &rp->Address,
-                                   (const struct sockaddr *) remote)) {
-            name = rp->Name;
-            break;
-        }
-
     /* If not a server, and not allowing anyone, hand him off unless
        not spawning nnrpd in which case we return an error. */
-    if ((i >= 0) && !rp->Skip) {
+    if (rp != NULL && !rp->Skip) {
         /* We check now the identd if we have to */
         if ((rp->RequireTLS && !feed_encrypted(fd))
             || !GoodIdent(fd, rp->Identd)) {
@@ -661,7 +668,7 @@ RCaccept(int fd, const struct sockaddr_storage *remote)
                 syslog(L_NOTICE, "too many connections from %s", rp->Label);
             }
         }
-    } else if (AnyIncoming && (i < 0 || !rp->Skip)) {
+    } else if (AnyIncoming && rp == NULL) {
         if ((new = NCcreate(fd, false, false)) != NULL) {
             NCwritereply(new, (char *) NCgreeting);
         }

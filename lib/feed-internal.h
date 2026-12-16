@@ -8,6 +8,7 @@
 #    include <openssl/ssl.h>
 
 struct event_base *feed_event_base(void);
+const char *feed_tls_error(void);
 SSL *feed_tls_session(const char *);
 short feed_tls_ready(int, short);
 void feed_tls_free(int);

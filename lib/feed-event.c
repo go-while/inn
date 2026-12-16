@@ -96,8 +96,8 @@ subscribe(int fd, short flags)
 /*
  * Keep the existing signal handlers.  Libevent retries interrupted system
  * calls internally, so bound the interval before returning to check flags.
- * innfeed passes an exception set and handles EINTR separately from a
- * timer expiry.  innd does its periodic work on any successful wake.
+ * Neither a signal check nor internal TLS progress is an application
+ * timeout.  Only the caller's own deadline may return zero.
  */
 int
 feed_wait(int n, fd_set *reads, fd_set *writes, fd_set *except,
@@ -166,7 +166,7 @@ feed_wait(int n, fd_set *reads, fd_set *writes, fd_set *except,
         else
             FD_CLR(fd, writes);
     }
-    if (count == 0 && except != NULL && (!elapsed || limited)) {
+    if (count == 0 && (!elapsed || limited)) {
         errno = EINTR;
         return -1;
     }

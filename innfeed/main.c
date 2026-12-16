@@ -587,9 +587,16 @@ sigint(int sig UNUSED)
 static void
 sighup(int sig UNUSED)
 {
+    int result;
+
     notice("ME reloading config file %s", configFile);
 
-    if (!readConfig(configFile, NULL, false, loggingLevel > 0)) {
+    result = readConfig(configFile, NULL, false, loggingLevel > 0);
+    if (result == CONFIG_REJECTED) {
+        warn("ME keeping previous configuration");
+        return;
+    }
+    if (!result) {
         die("ME config aborting, error parsing config file");
     }
 
