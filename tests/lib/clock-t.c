@@ -2,6 +2,7 @@
 
 #include "portable/system.h"
 
+#include <errno.h>
 #ifdef HAVE_SYS_TIME_H
 #    include <sys/time.h>
 #endif
@@ -20,8 +21,10 @@ static bool failed;
 static int
 read_ticks(struct timespec *ts)
 {
-    if (failed)
+    if (failed) {
+        errno = EINVAL;
         return -1;
+    }
     *ts = ticks;
     return 0;
 }
@@ -64,6 +67,8 @@ int
 main(void)
 {
 #ifdef HAVE_CLOCK_MONOTONIC
+    struct timeval now;
+
     plan(17);
     alarm(10);
     is_function_output(initial_failure, NULL, 0, "0 0 1 0\n",
@@ -83,7 +88,10 @@ main(void)
     ticks.tv_sec++;
     check_time(1, 0, "wall clock changes do not affect the monotonic clock");
     failed = true;
-    check_time(1, 0, "changing clocks preserves elapsed time");
+    errno = EINTR;
+    now = inn_deadline_now();
+    ok(now.tv_sec == 1 && now.tv_usec == 0 && errno == EINTR,
+       "changing clocks preserves elapsed time and errno");
     failed = false;
 #else
     wall.tv_sec++;

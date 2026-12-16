@@ -2,10 +2,13 @@
 
 #include "portable/system.h"
 
+#include <errno.h>
+
 #include "portable/clock.h"
 
 /* Count positive wall-clock intervals on systems without a monotonic
-   clock.  After a backward step the next tick advances immediately. */
+   clock.  After a backward step the next tick advances immediately.
+   errno is preserved for callers that time a system call. */
 struct timeval
 inn_deadline_now(void)
 {
@@ -14,6 +17,7 @@ inn_deadline_now(void)
     static int64_t elapsed;
     struct timeval now;
     int64_t sample;
+    int oerrno = errno;
 #ifdef HAVE_CLOCK_MONOTONIC
     static bool use_wall_clock;
     struct timespec ts;
@@ -39,5 +43,6 @@ inn_deadline_now(void)
     initialized = true;
     now.tv_sec = elapsed / 1000000;
     now.tv_usec = elapsed % 1000000;
+    errno = oerrno;
     return now;
 }
