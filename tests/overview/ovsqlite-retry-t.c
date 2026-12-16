@@ -9,6 +9,9 @@
 #ifdef HAVE_SYS_TIME_H
 #    include <sys/time.h>
 #endif
+#ifdef HAVE_SQLITE3
+#    include <sqlite3.h>
+#endif
 
 #define LIBTEST_NEW_FORMAT 1
 #include "tap/basic.h"
@@ -17,6 +20,13 @@
 
 static struct timeval tick = {20, 850000};
 static int failure;
+
+/* Let begin_transaction run without a database. */
+static int
+step_done(sqlite3_stmt *stmt UNUSED)
+{
+    return SQLITE_DONE;
+}
 
 static int
 fail_accept(int fd UNUSED, struct sockaddr *addr UNUSED, socklen_t *len UNUSED)
@@ -33,9 +43,11 @@ int server_main(int, char **);
 #    define accept             fail_accept
 #    define select             record_wait
 #    define inn_deadline_now() tick
+#    define sqlite3_step       step_done
 #    define main               server_main
 #    include "../../storage/ovsqlite/ovsqlite-server.c"
 #    undef main
+#    undef sqlite3_step
 #    undef inn_deadline_now
 #    undef select
 #    undef accept
@@ -85,15 +97,14 @@ main(void)
     handle_accept();
     check_wait(false, 1000, "only the listener pauses for a second");
 
-    in_transaction = true;
-    next_commit = timeval_sum(tick, (struct timeval) {0, 400000});
+    transaction_time_limit = (struct timeval) {0, 400000};
+    begin_transaction();
     check_wait(false, 400, "transaction deadline precedes the retry");
-    in_transaction = true;
-    next_commit = timeval_sum(tick, (struct timeval) {1, 600000});
+    transaction_time_limit = (struct timeval) {1, 600000};
+    begin_transaction();
     check_wait(false, 1000, "retry precedes a later transaction deadline");
-    in_transaction = true;
     wal_active = true;
-    next_idle_commit = timeval_sum(tick, transaction_idle_limit);
+    begin_transaction();
     check_wait(false, 250, "WAL idle deadline precedes both");
 
     tick = timeval_sum(tick, (struct timeval) {0, 750000});
