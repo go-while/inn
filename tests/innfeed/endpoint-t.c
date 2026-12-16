@@ -2,6 +2,7 @@
 
 #define LIBTEST_NEW_FORMAT 1
 #include "portable/system.h"
+#include "portable/clock.h"
 
 #include <signal.h>
 #include <time.h>
@@ -11,9 +12,14 @@
 
 #include "../../innfeed/buffer.h"
 #include "../../innfeed/configfile.h"
-#include "../../innfeed/endpoint.h"
 #include "../../innfeed/host.h"
 #include "../../innfeed/innfeed.h"
+
+static struct timeval elapsed;
+
+#define inn_deadline_now() elapsed
+#include "../../innfeed/endpoint.c"
+#undef inn_deadline_now
 
 /* The event loop also services the feed configuration, logging and host
    statistics in the daemon. */
@@ -123,6 +129,35 @@ stop_timer(TimeoutId id UNUSED, void *data UNUSED)
     stopRun();
 }
 
+/* Record the elapsed time at which a retry fires. */
+static void
+retry_timer(TimeoutId id UNUSED, void *data)
+{
+    *(time_t *) data = elapsed.tv_sec;
+}
+
+/* Schedule a retry after the wall clock moved by step seconds.  It must
+   fire when its delay has passed on the elapsed clock, and not before. */
+static void
+check_retry(int step)
+{
+    time_t fired = 0;
+
+    elapsed.tv_sec = 10000;
+    PrivateTime = 10000 + step;
+    prepareSleep(retry_timer, 600, &fired);
+    elapsed.tv_sec = 10599;
+    prepareWake(stop_timer, theTime(), NULL);
+    Run();
+    is_int(0, fired,
+           "retry pending before its deadline after a %+d second step", step);
+    elapsed.tv_sec = 10600;
+    prepareWake(stop_timer, theTime(), NULL);
+    Run();
+    is_int(10600, fired, "retry fires at its deadline after a %+d second step",
+           step);
+}
+
 int
 main(void)
 {
@@ -132,10 +167,9 @@ main(void)
     static const char *const full_only_expected[] = {"ABCDE"};
     Buffer buffers[4] = {NULL};
     struct innconf config = {0};
-    TimeoutId later;
     size_t i;
 
-    plan(21);
+    plan(24);
     alarm(30);
     innconf = &config;
     setSigHandler(SIGHUP, SIG_IGN);
@@ -171,14 +205,8 @@ main(void)
     bufferSetDataSize(buffers[0], 5);
     run_read(buffers, 1, "x", "", full_only_expected);
 
-    /* Moving the cached wall clock forward must not bring a pending
-       retry ahead of a wakeup scheduled for right now. */
-    PrivateTime = 10000;
-    later = prepareSleep(NULL, 600, NULL);
-    PrivateTime += 3600;
-    prepareWake(stop_timer, theTime(), NULL);
-    Run();
-    ok(removeTimeout(later), "clock step leaves the retry pending");
+    check_retry(3600);
+    check_retry(-3600);
 
     innconf = NULL;
     return 0;
