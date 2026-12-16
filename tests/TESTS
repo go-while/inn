@@ -3,6 +3,7 @@ authprogs/krb5
 authprogs/domain
 authprogs/ident
 authprogs/ident-response
+authprogs/radius
 clients/getlist
 clients/pullnews
 control/controlchan-pgpverify
@@ -55,6 +56,7 @@ lib/dbz
 lib/dispatch
 lib/fdflag
 lib/getaddrinfo
+lib/getentropy
 lib/getnameinfo
 lib/hash
 lib/hashtab

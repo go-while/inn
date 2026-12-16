@@ -330,6 +330,7 @@ tests/authprogs/ident-response.t
 tests/authprogs/ident-test
 tests/authprogs/ident.t
 tests/authprogs/krb5.t
+tests/authprogs/radius.t
 tests/clients/getlist-active
 tests/clients/server-list
 tests/docs/pod.t
@@ -373,6 +374,7 @@ tests/lib/dbz.t
 tests/lib/dispatch.t
 tests/lib/fdflag.t
 tests/lib/getaddrinfo.t
+tests/lib/getentropy.t
 tests/lib/getnameinfo.t
 tests/lib/hash.t
 tests/lib/hashtab.t

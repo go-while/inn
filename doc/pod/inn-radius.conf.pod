@@ -20,6 +20,11 @@ section of configuration for a particular server should be enclosed in:
 
 where <name> is just some convenient label for that server.
 
+Each server block must specify I<radhost> and I<secret>.  B<radius>
+tries the servers in order.  If it cannot resolve an address or send a
+request, it warns and tries the next server.  A rejection ends the
+authentication attempt.
+
 =head1 SERVER GROUP PARAMETERS
 
 The available parameters are:
@@ -37,10 +42,11 @@ The port to query on the RADIUS server.  Defaults to 1645 if not set.
 
 =item I<lochost>
 
-The hostname or IP address making the request.  The RADIUS server expects
-an IP address; a hostname will be translated into an IP address with
-gethostbyname().  If not given, this information isn't included in the
-request (not all RADIUS setups require this information).
+The local hostname or IPv4 address from which to send requests to this
+server.  The address is also sent in the NAS-IP-Address attribute.  A
+hostname is resolved with gethostbyname().  The default is the local
+hostname.  If B<radius> cannot bind to this address, it warns and skips
+this server.
 
 =item I<locport>
 
@@ -78,6 +84,20 @@ added security).  If set to true, it will skip this verification check (if
 your RADIUS server has multiple IP addresses or if other odd things are going
 on, it may be perfectly normal for the response to come from a different IP
 address).
+
+=item I<require-message-authenticator>
+
+Can be set to C<true>, C<yes>, C<on>, C<false>, C<no> or C<off>.  The RADIUS
+authenticator always sends a Message-Authenticator attribute (RFC 3579) in
+its requests, and discards replies whose Message-Authenticator attribute
+does not match.  If this parameter is set to true, replies without
+a Message-Authenticator attribute are discarded too.  This protects
+against an attacker able to intercept and modify the traffic between
+the news server and the RADIUS server, who could otherwise turn a reject
+into an accept (CVE-2024-3596, also known as Blast-RADIUS).  It should
+be set to true if the RADIUS server always sends this attribute in its
+replies, as recent versions of FreeRADIUS do.  The default is false, so as
+to keep working with RADIUS servers which do not send it.
 
 =back
 
