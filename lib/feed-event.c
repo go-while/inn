@@ -93,11 +93,34 @@ subscribe(int fd, short flags)
     }
 }
 
+/* Report whether a descriptor below n has readiness for the caller. */
+static bool
+pending(int n)
+{
+    bool found = false;
+    int fd;
+
+    for (fd = 0; fd < n; fd++) {
+#    ifdef HAVE_FEED_TLS
+        if (feed_encrypted(fd))
+            slots[fd].ready = feed_tls_ready(fd, slots[fd].flags);
+#    endif
+        if (slots[fd].ready != 0)
+            found = true;
+    }
+    return found;
+}
+
 /*
  * Keep the existing signal handlers.  Libevent retries interrupted system
  * calls internally, so bound the interval before returning to check flags.
  * Neither a signal check nor internal TLS progress is an application
  * timeout.  Only the caller's own deadline may return zero.
+ *
+ * A round may end after internal callbacks only, such as the deferred
+ * release of a freed TLS session.  FreeBSD and NetBSD kevent() then skip
+ * ready descriptors if a queued delete for a closed descriptor failed.
+ * Wait again until a descriptor is ready or the timer fires.
  */
 int
 feed_wait(int n, fd_set *reads, fd_set *writes, fd_set *except,
@@ -105,8 +128,8 @@ feed_wait(int n, fd_set *reads, fd_set *writes, fd_set *except,
 {
     const struct timeval tick = {1, 0};
     static bool elapsed;
-    bool limited, immediate = false;
-    int fd, status, count = 0;
+    bool limited;
+    int fd, status, count = 0, mode = EVLOOP_ONCE;
 
     if (base == NULL)
         initialize();
@@ -123,7 +146,7 @@ feed_wait(int n, fd_set *reads, fd_set *writes, fd_set *except,
         if (feed_encrypted(fd)) {
             slots[fd].flags = flags;
             if (feed_tls_ready(fd, flags) != 0)
-                immediate = true;
+                mode |= EVLOOP_NONBLOCK;
             continue;
         }
 #    endif
@@ -146,17 +169,14 @@ feed_wait(int n, fd_set *reads, fd_set *writes, fd_set *except,
         timer = evtimer_new(base, expired, &elapsed);
     if (timer == NULL || evtimer_add(timer, limited ? &tick : timeout) < 0)
         die("cannot set libevent timer");
-    status =
-        event_base_loop(base, EVLOOP_ONCE | (immediate ? EVLOOP_NONBLOCK : 0));
+    do {
+        status = event_base_loop(base, mode);
+        if (status < 0)
+            sysdie("libevent dispatch failed");
+    } while (!pending(n) && !elapsed && !(mode & EVLOOP_NONBLOCK));
     evtimer_del(timer);
-    if (status < 0)
-        sysdie("libevent dispatch failed");
 
     for (fd = 0; fd < n; fd++) {
-#    ifdef HAVE_FEED_TLS
-        if (feed_encrypted(fd))
-            slots[fd].ready = feed_tls_ready(fd, slots[fd].flags);
-#    endif
         if (slots[fd].ready & EV_READ)
             count++;
         else

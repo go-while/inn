@@ -1,6 +1,8 @@
 dnl Optional libevent backend for feed connections.  Keep it opt-in even
 dnl when both libraries are installed.  Probe with the same search paths
-dnl and library order as the final links.
+dnl and library order as the final links.  Link libevent_core: OpenBSD
+dnl keeps libevent 1.4 as libevent.so in base and ships only the split
+dnl libevent 2 libraries.
 AC_DEFUN([INN_LIB_LIBEVENT_OPTIONAL],
 [INN_LIB_HELPER_VAR_INIT([LIBEVENT])
  INN_LIB_HELPER_WITH_OPTIONAL([libevent], [libevent], [LIBEVENT])
@@ -9,13 +11,13 @@ AC_DEFUN([INN_LIB_LIBEVENT_OPTIONAL],
     INN_LIB_HELPER_SWITCH([LIBEVENT])
     AC_CHECK_HEADER([event2/event.h], [],
         [AC_MSG_ERROR([libevent 2 headers required for --with-libevent])])
-    AC_CHECK_LIB([event], [event_base_new_with_config],
-        [LIBEVENT_LIBS="-levent"
+    AC_CHECK_LIB([event_core], [event_base_new_with_config],
+        [LIBEVENT_LIBS="-levent_core"
          AC_DEFINE([HAVE_LIBEVENT], [1], [Use libevent for feed I/O.])],
         [AC_MSG_ERROR([libevent 2 required for --with-libevent])])
     AS_IF([test x"$inn_use_OPENSSL" = xtrue], [
         INN_LIB_OPENSSL_SWITCH
-        LIBS="-levent_openssl -levent $LIBS $CRYPTO_LIBS"
+        LIBS="-levent_openssl -levent_core $LIBS $CRYPTO_LIBS"
         AC_LINK_IFELSE([AC_LANG_PROGRAM([[
 #include <event2/bufferevent.h>
 #include <event2/bufferevent_ssl.h>
@@ -29,7 +31,7 @@ AC_DEFUN([INN_LIB_LIBEVENT_OPTIONAL],
             bufferevent_openssl_socket_new(NULL, -1, NULL,
                                            BUFFEREVENT_SSL_CONNECTING, 0);
         ]])], [
-            LIBEVENT_LIBS="-levent_openssl -levent $OPENSSL_LIBS $CRYPTO_LIBS"
+            LIBEVENT_LIBS="-levent_openssl -levent_core $OPENSSL_LIBS $CRYPTO_LIBS"
             LIBEVENT_LDFLAGS="$LIBEVENT_LDFLAGS $OPENSSL_LDFLAGS"
             AC_DEFINE([HAVE_FEED_TLS], [1], [Support implicit TLS for feeds.])
         ], [AC_MSG_ERROR([need libevent OpenSSL support and modern TLS APIs])])
