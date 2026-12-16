@@ -5,9 +5,11 @@
 #include "portable/socket.h"
 
 #include <signal.h>
+#include <sys/wait.h>
 
 #include "../../lib/feed.h"
 #include "inn/innconf.h"
+#include "inn/macros.h"
 #include "tap/basic.h"
 
 static void
@@ -111,13 +113,75 @@ test_tls(const char *name, bool valid)
     close(fd[0]);
     close(fd[1]);
 }
+
+static char directory[] = "feed-test-XXXXXX";
+static bool inside = false;
+
+/* Remove the certificate directory also after bail or die, so a failed
+   run leaves no files behind in the build tree. */
+static void
+cleanup(int success UNUSED, int primary)
+{
+    static const char *const files[] = {"certificate.conf", "certificate.log",
+                                        "key.pem", "cert.pem"};
+    size_t i;
+
+    if (!primary || !inside)
+        return;
+    inside = false;
+    for (i = 0; i < ARRAY_SIZE(files); i++)
+        unlink(files[i]);
+    if (chdir("..") == 0)
+        rmdir(directory);
+}
+
+/* Create a self-signed certificate for localhost and 127.0.0.1 with its
+   own configuration, so the default openssl.cnf is not needed.  Returns
+   false if there is no openssl command. */
+static bool
+make_certificate(void)
+{
+    FILE *config;
+    int status;
+
+    config = fopen("certificate.conf", "w");
+    if (config == NULL)
+        sysbail("cannot create certificate.conf");
+    fputs("[req]\n"
+          "distinguished_name = subject\n"
+          "prompt = no\n"
+          "x509_extensions = extensions\n"
+          "[subject]\n"
+          "CN = localhost\n"
+          "[extensions]\n"
+          "subjectKeyIdentifier = hash\n"
+          "authorityKeyIdentifier = keyid:always,issuer\n"
+          "basicConstraints = critical,CA:true\n"
+          "subjectAltName = DNS:localhost,IP:127.0.0.1\n",
+          config);
+    if (fclose(config) != 0)
+        sysbail("cannot write certificate.conf");
+
+    /* The feed TLS code refuses a key with world permissions.  LibreSSL
+       creates the key with the inherited umask, OpenSSL 3 with 0600. */
+    status = system("umask 077 && openssl req -new -x509 -newkey rsa:2048"
+                    " -nodes -days 1 -config certificate.conf"
+                    " -keyout key.pem -out cert.pem >certificate.log 2>&1");
+    if (status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 127)
+        return false;
+    if (status != 0) {
+        diag_file_add("certificate.log");
+        bail("openssl req failed with status %d", status);
+    }
+    return true;
+}
 #endif
 
 int
 main(void)
 {
     alarm(20);
-    plan_lazy();
+    plan(17);
     test_readiness();
 #ifdef HAVE_LIBEVENT
     {
@@ -130,22 +194,20 @@ main(void)
         ok(feed_wait(0, &reads, &writes, NULL, &timeout) < 0 && errno == EINTR,
            "the signal check does not expire the innd idle timer");
     }
+#else
+    skip("built without libevent");
 #endif
 #if defined(HAVE_FEED_TLS) && defined(HAVE_UNIX_DOMAIN_SOCKETS)
     {
         static struct innconf config;
-        char directory[] = "feed-test-XXXXXX";
 
         signal(SIGPIPE, SIG_IGN);
+        test_cleanup_register(cleanup);
         if (mkdtemp(directory) == NULL || chdir(directory) < 0)
             sysbail("cannot create certificate directory");
-        if (system("openssl req -x509 -newkey rsa:2048 -nodes -days 1"
-                   " -subj /CN=localhost -addext"
-                   " subjectAltName=DNS:localhost,IP:127.0.0.1"
-                   " -keyout key.pem -out cert.pem >/dev/null 2>&1")
-            != 0) {
-            skip(
-                "cannot generate a test certificate with openssl req -addext");
+        inside = true;
+        if (!make_certificate()) {
+            skip_block(10, "openssl command unavailable");
         } else {
             innconf = &config;
             config.tlscertfile = config.tlscafile = (char *) "cert.pem";
@@ -156,13 +218,10 @@ main(void)
             test_tls("127.0.0.1", true);
             test_tls("127.0.0.2", false);
         }
-        unlink("key.pem");
-        unlink("cert.pem");
-        if (chdir("..") < 0 || rmdir(directory) < 0)
-            sysbail("cannot remove certificate directory");
+        cleanup(1, 1);
     }
 #else
-    skip("feed TLS or Unix sockets unavailable");
+    skip_block(10, "feed TLS or Unix sockets unavailable");
 #endif
     test_readiness();
     return 0;
