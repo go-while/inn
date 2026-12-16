@@ -2,7 +2,7 @@
 ##  version when modifying a library so make update can retain its old shared
 ##  object for running programs.
 
-libinn_version = 10:0:1
+libinn_version = 11:0:2
 libinnstorage_version = 5:0:0
 libinnhist_version = 3:10:0
 
