@@ -682,7 +682,19 @@ main(int ac, char *av[])
         sysdie(
             "SERVER cant lower file descriptor limit to channel table size");
 
-    /* tradindexed sizes its cache using the process descriptor limit. */
+    /* tradindexed sizes its cache using the process descriptor limit, but
+       its files can take descriptors below the select limit, which
+       channels need.  If the process limit is above the select limit,
+       apply the same quarter to the channel table instead. */
+    if (fdlimit > selectlimit && innconf->enableoverview
+        && strcmp(innconf->ovmethod, "tradindexed") == 0
+        && innconf->overcachesize > (unsigned long) tablesize / 4) {
+        syslog(LOG_WARNING,
+               "%s reducing overcachesize from %lu to %d for a channel table"
+               " of %d descriptors",
+               LogName, innconf->overcachesize, tablesize / 4, tablesize);
+        innconf->overcachesize = (unsigned long) tablesize / 4;
+    }
     if (innconf->enableoverview && !OVopen(OV_WRITE))
         die("SERVER cant open overview method");
 
