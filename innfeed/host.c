@@ -3510,10 +3510,12 @@ hostDeferredArtCbk(TimeoutId tid UNUSED, void *data)
         hostSendArticle(host, article); /* requeue it */
     }
 
-    if (host->deferred)
+    /* Sending may block, so measure the delay from after it. */
+    if (host->deferred) {
+        now = inn_deadline_now().tv_sec;
         host->deferredId = prepareSleep(
             hostDeferredArtCbk, host->deferred->whenToRequeue - now, host);
-    else
+    } else
         host->deferredId = 0;
 }
 

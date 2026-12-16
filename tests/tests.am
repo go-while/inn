@@ -237,7 +237,7 @@ tests_innfeed_defer_t_LDADD = $(innfeed_test_objects) innfeed/tape.o \
     $(test_storage_libs)
 
 tests_innfeed_endpoint_t_SOURCES = tests/innfeed/endpoint-t.c
-tests_innfeed_endpoint_t_LDADD = innfeed/endpoint.o innfeed/buffer.o $(test_libs)
+tests_innfeed_endpoint_t_LDADD = innfeed/buffer.o $(test_libs)
 
 tests_innfeed_response_t_SOURCES = tests/innfeed/response-t.c
 tests_innfeed_response_t_LDADD = innfeed/buffer.o innfeed/misc.o $(test_libs)
