@@ -14,6 +14,13 @@ Older versions are no longer accepted at configure time.
 
 =item *
 
+If you build INN with C<FD_SETSIZE> above 5000, check the descriptor needs
+of B<innd> and the programs it starts.  When the channel table allocation
+cap applies, these programs now inherit a lower soft limit.  See
+I<rlimitnofile> in inn.conf(5).
+
+=item *
+
 SQLite's Write-Ahead Logging journal mode is now enabled by default for the
 ovsqlite overview method.  This setting notably improves read performance
 when multiple B<nnrpd> processes access the overview database simultaneously.
@@ -77,6 +84,19 @@ header fields could previously split a feed record across multiple lines.
 B<innd> also prevents bare CR and LF characters from creating extra feed
 records or extra lines in the news log.  Article parsing, acceptance and
 storage are unchanged.
+
+=item *
+
+B<innd> now allocates the last channel table entry when the process file
+descriptor limit is C<FD_SETSIZE> or higher.  Previously, the highest
+descriptor supported by select(2) could address one entry beyond the
+table.  B<innd> preserves higher inherited limits unless the memory cap
+on large channel tables requires a lower limit.  In that case it refuses
+to start if it cannot enforce the cap.
+
+The B<tradindexed> overview cache now uses at most half the process
+descriptor limit.  Previously, a large I<overcachesize> could leave
+too few descriptors to open the next group's overview files.
 
 =item *
 
