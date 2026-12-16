@@ -19,8 +19,10 @@ static struct timespec ticks = {42, 800000000};
 static bool failed;
 
 static int
-read_ticks(struct timespec *ts)
+read_ticks(clockid_t id, struct timespec *ts)
 {
+    if (id != CLOCK_MONOTONIC)
+        bail("clock_gettime called without CLOCK_MONOTONIC");
     if (failed) {
         errno = EINVAL;
         return -1;
@@ -30,7 +32,7 @@ read_ticks(struct timespec *ts)
 }
 
 #    undef clock_gettime
-#    define clock_gettime(id, ts) read_ticks(ts)
+#    define clock_gettime(id, ts) read_ticks((id), (ts))
 #endif
 
 #undef gettimeofday
