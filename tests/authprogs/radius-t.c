@@ -12,13 +12,17 @@
    functions of libinn, without the helpers of the program. */
 
 #include "portable/system.h"
+#include "portable/clock.h"
 #include "portable/socket.h"
+#include <errno.h>
 #include <netdb.h>
-#include <sys/time.h>
 #if HAVE_SYS_SELECT_H
 #    include <sys/select.h>
 #endif
 
+#include "inn/fdflag.h"
+
+static bool fake_nonblocking(socket_type, bool);
 static struct hostent *fake_gethostbyname(const char *);
 static int fake_socket(int, int, int);
 static int fake_bind(int, const struct sockaddr *, socklen_t);
@@ -33,10 +37,19 @@ static int fake_close(int);
 /* main() of radius, renamed so that this test can have its own. */
 int radius_program_main(int, char *[]);
 
-static struct timeval wall;
+static struct timeval tick, wall;
+
+/* Exercise both receive errors in the private copy of radius.c even on
+   systems where they normally have the same value. */
+#if EWOULDBLOCK == EAGAIN
+#    undef EWOULDBLOCK
+#    define EWOULDBLOCK (-1)
+#endif
 
 #undef gettimeofday
 #define gettimeofday(tv, tz) (*(tv) = wall)
+#define inn_deadline_now()   tick
+#define fdflag_nonblocking   fake_nonblocking
 #undef getentropy
 #undef gethostbyname
 #define gethostbyname fake_gethostbyname
@@ -49,6 +62,8 @@ static struct timeval wall;
 #define close         fake_close
 #define main          radius_program_main
 #include "../../authprogs/radius.c"
+#undef fdflag_nonblocking
+#undef inn_deadline_now
 #undef gettimeofday
 #undef gethostbyname
 #undef socket
@@ -134,12 +149,14 @@ static unsigned int nqueued, nreceived;
 static struct sockaddr_in t_server, t_bound[T_MAX_SENDS];
 static int nsockets;
 static bool socket_open[T_MAX_SENDS];
-static bool bind_fail, interrupt_send;
+static bool nonblocking[T_MAX_SENDS];
+static bool nonblocking_fail, bind_fail, interrupt_send;
 static unsigned short failed_port;
 static struct timeval last_timeout;
 static bool first_timed_out;
 
-static bool interrupt_select, interrupt_recv;
+static bool interrupt_select;
+static int recv_error;
 static unsigned int random_calls, random_fail, socket_closes;
 static unsigned char random_log[64];
 static size_t random_used;
@@ -315,6 +332,19 @@ fake_socket(int domain UNUSED, int type UNUSED, int protocol UNUSED)
     return T_SOCKET + nsockets++;
 }
 
+static bool
+fake_nonblocking(socket_type fd, bool flag)
+{
+    if (fd < T_SOCKET || fd >= T_SOCKET + nsockets)
+        bail("unexpected socket for nonblocking mode");
+    if (nonblocking_fail && fd == T_SOCKET) {
+        errno = EIO;
+        return false;
+    }
+    nonblocking[fd - T_SOCKET] = flag;
+    return true;
+}
+
 static int
 fake_bind(int fd, const struct sockaddr *address, socklen_t length)
 {
@@ -385,6 +415,9 @@ fake_select(int nfds UNUSED, fd_set *r UNUSED, fd_set *w UNUSED,
 
     if (interrupt_select) {
         interrupt_select = false;
+        /* 750 ms pass while the wall clock steps back 30 seconds. */
+        tick = (struct timeval) {11, 250000};
+        wall = (struct timeval) {971, 250000};
         errno = EINTR;
         return -1;
     }
@@ -406,9 +439,10 @@ fake_recvfrom(int fd, void *buffer, size_t length, int flags UNUSED,
     if (nsent == 0 || fd != sent[nsent - 1].socket || nreceived >= nqueued
         || *source_length < sizeof(t_server))
         bail("unexpected receive");
-    if (interrupt_recv) {
-        interrupt_recv = false;
-        errno = EINTR;
+    if (recv_error != 0) {
+        tick.tv_sec++;
+        errno = recv_error;
+        recv_error = 0;
         return -1;
     }
     n = queue[nreceived].length;
@@ -482,7 +516,8 @@ reset(void)
     memset(script, 0, sizeof(script));
     memset(queue, 0, sizeof(queue));
     nsent = nqueued = nreceived = 0;
-    interrupt_select = interrupt_recv = false;
+    interrupt_select = false;
+    recv_error = 0;
     random_calls = random_fail = socket_closes = 0;
     memset(random_log, 0, sizeof(random_log));
     random_used = 0;
@@ -490,8 +525,10 @@ reset(void)
     flood_count = 0;
     memset(t_bound, 0, sizeof(t_bound));
     nsockets = 0;
-    bind_fail = interrupt_send = false;
+    memset(nonblocking, 0, sizeof(nonblocking));
+    nonblocking_fail = bind_fail = interrupt_send = false;
     failed_port = 0;
+    tick = (struct timeval) {10, 500000};
     wall = (struct timeval) {1000, 500000};
     last_timeout = (struct timeval) {-1, 0};
     first_timed_out = false;
@@ -768,6 +805,25 @@ test_lengths(void)
        "empty password: 16-octet User-Password");
 }
 
+/* select reports readiness a second before a reply is available. */
+static void
+test_spurious_readiness(int error, const char *name)
+{
+    rad_config_t config;
+
+    reset();
+    setup(&config);
+    recv_error = error;
+    script[0][0] = R_ACCEPT_MA;
+    is_int(0, auth(&config, "user", "password"),
+           "%s: accept a reply after spurious readiness", name);
+    ok(nonblocking[0], "%s: reply socket is nonblocking", name);
+    ok(last_timeout.tv_sec == 3 && last_timeout.tv_usec == 0,
+       "%s: three seconds left on the original deadline", name);
+    is_int(1, nsent, "%s: no retransmission", name);
+    is_int(0, warn_count, "%s: no warning for spurious readiness", name);
+}
+
 static void
 test_replies(void)
 {
@@ -842,12 +898,25 @@ test_replies(void)
 
     reset();
     setup(&config);
-    interrupt_select = interrupt_recv = true;
+    interrupt_select = true;
+    recv_error = EINTR;
     script[0][0] = R_ACCEPT_MA;
     is_int(0, auth(&config, "user", "password"),
            "resume the wait after EINTR from select and recvfrom");
     is_int(1, nsent, "no retransmission after EINTR");
     is_int(0, warn_count, "no warning for interrupted calls");
+
+    test_spurious_readiness(EAGAIN, "EAGAIN");
+    test_spurious_readiness(EWOULDBLOCK, "EWOULDBLOCK");
+
+    /* A clock change during an interrupted wait must not delay a retry. */
+    reset();
+    setup(&config);
+    interrupt_select = true;
+    script[1][0] = R_ACCEPT_MA;
+    is_int(0, auth(&config, "user", "password"), "retry after a clock step");
+    is_int(3, (long) last_timeout.tv_sec, "remaining seconds after EINTR");
+    is_int(250000, (long) last_timeout.tv_usec, "remaining microseconds");
 
     /* A discarded reply does not change the request sent again. */
     reset();
@@ -1011,6 +1080,16 @@ test_servers(void)
     check_local(2, t_host);
     is_int(sent[0].socket, sent[2].socket, "retry uses the original socket");
     is_int(2, socket_closes, "both local sockets closed");
+
+    reset();
+    nonblocking_fail = true;
+    script[0][0] = R_ACCEPT_MA;
+    is_int(0, auth(&primary, "user", "password"),
+           "backup answers if the primary socket cannot be made nonblocking");
+    is_int(1813, sent[0].port, "skipped the blocking socket");
+    ok(nonblocking[1], "backup socket is nonblocking");
+    is_int(1, warn_count, "reported failure to set nonblocking mode");
+    is_int(2, socket_closes, "failed and backup sockets closed");
 
     reset();
     bind_fail = true;

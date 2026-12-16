@@ -3,16 +3,12 @@
 */
 
 #include "portable/system.h"
+#include "portable/clock.h"
 
 #include <ctype.h>
 #include <errno.h>
 #include <netdb.h>
 #include <signal.h>
-
-#ifdef HAVE_SYS_TIME_H
-#    include <sys/time.h>
-#endif
-#include <time.h>
 
 /* Needed on AIX 4.1 to get fd_set and friends. */
 #if HAVE_SYS_SELECT_H
@@ -20,6 +16,7 @@
 #endif
 
 #include "conffile.h"
+#include "inn/fdflag.h"
 #include "inn/innconf.h"
 #include "inn/libinn.h"
 #include "inn/md5.h"
@@ -471,10 +468,10 @@ wait_reply(int sock, sending_t *sreq, rad_config_t *config)
     int status;
     unsigned int discarded = 0;
 
-    gettimeofday(&end, NULL);
+    end = inn_deadline_now();
     end.tv_sec += RADIUS_TIMEOUT;
     while (1) {
-        gettimeofday(&now, NULL);
+        now = inn_deadline_now();
         if (now.tv_sec > end.tv_sec
             || (now.tv_sec == end.tv_sec && now.tv_usec >= end.tv_usec))
             break;
@@ -500,7 +497,10 @@ wait_reply(int sock, sending_t *sreq, rad_config_t *config)
         got = recvfrom(sock, reply, sizeof(reply), 0,
                        (struct sockaddr *) &sinf, &slen);
         if (got < 0) {
-            if (errno == EINTR)
+            if (errno == EINTR || errno == EAGAIN)
+                continue;
+            /* Avoid -Wlogical-op when EWOULDBLOCK equals EAGAIN. */
+            if (errno == EWOULDBLOCK)
                 continue;
             syswarn("cannot recvfrom");
             report_discarded(discarded);
@@ -601,6 +601,13 @@ reply_socket(sending_t *requests, sending_t *request)
     }
     if (sock >= FD_SETSIZE) {
         warn("RADIUS socket descriptor too large for select");
+        close(sock);
+        return -1;
+    }
+    /* A spurious readiness indication from select must not let recvfrom
+       block past the deadline for this attempt. */
+    if (!fdflag_nonblocking(sock, true)) {
+        syswarn("cannot make reply socket nonblocking");
         close(sock);
         return -1;
     }
