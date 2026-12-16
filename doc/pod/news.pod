@@ -122,6 +122,13 @@ B<overchan> reopen overview files for busy groups.
 
 =item *
 
+B<innd> and B<innfeed> can now use implicit TLS for news feeds when
+built with B<--with-libevent> and OpenSSL.  Set I<feedtlsport> in
+F<inn.conf> for incoming feeds and I<tls> and I<port-number> in
+F<innfeed.conf> for outgoing feeds.  Both are disabled by default.
+
+=item *
+
 B<nnrpd> started with B<-D> now decides by the port it listens on, not by
 I<port> in F<inn.conf>, whether it needs innbind(8) to bind it.  Previously
 an unprivileged B<nnrpd> failed to listen on a port below 1024 when I<port>

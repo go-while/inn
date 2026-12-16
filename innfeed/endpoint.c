@@ -13,6 +13,8 @@
 
 #include "portable/system.h"
 
+#include "../lib/feed.h"
+
 #include "innfeed.h"
 #include "portable/clock.h"
 #include "portable/socket.h"
@@ -267,6 +269,7 @@ delEndPoint(EndPoint ep)
     if (ep->outBuffer != NULL)
         freeBufferArray(ep->outBuffer);
 
+    feed_forget(ep->myFd);
     close(ep->myFd);
 
     /* remove from selectable bits */
@@ -534,7 +537,7 @@ Run(void)
         TMRstop(TMR_BACKLOGSTATS);
 
         TMRstart(TMR_IDLE);
-        sval = select(highestFd + 1, &rSet, &wSet, &eSet, twait);
+        sval = feed_wait(highestFd + 1, &rSet, &wSet, &eSet, twait);
         select_error = errno;
         TMRstop(TMR_IDLE);
 
@@ -703,8 +706,14 @@ Run(void)
             }
 
             reorderPriorityList();
-        } else if (sval == 0 && !modifiedTime)
-            doTimeout();
+        } else if (sval == 0) {
+            if (!modifiedTime)
+                doTimeout();
+
+            /* libevent retries a wait interrupted by a signal, so a
+               timeout may be the first return after one. */
+            handleSignals();
+        }
 
         /* now we're done processing all read fds and/or the
            timeout(s). Next we do the work callbacks for all the endpoints
@@ -842,7 +851,12 @@ doRead(EndPoint endp)
             vp[idx].iov_len = bufferSize(buffers[idx]) - used;
         }
 
-        n = readv(endp->myFd, vp, (int) count);
+#ifdef HAVE_FEED_TLS
+        if (feed_encrypted(endp->myFd))
+            n = feed_tls_read(endp->myFd, vp[0].iov_base, vp[0].iov_len);
+        else
+#endif
+            n = readv(endp->myFd, vp, (int) count);
         if (n > 0) {
             size_t left = (size_t) n;
 
@@ -913,7 +927,12 @@ doWrite(EndPoint endp)
         ASSERT(vp != 0);
         ASSERT(bCount > 0);
 
-        i = writev(endp->myFd, vp, (int) bCount);
+#ifdef HAVE_FEED_TLS
+        if (feed_encrypted(endp->myFd))
+            i = feed_tls_writev(endp->myFd, vp, (int) bCount);
+        else
+#endif
+            i = writev(endp->myFd, vp, (int) bCount);
 
         if (i > 0) {
             size_t writeAmt = (size_t) i;
