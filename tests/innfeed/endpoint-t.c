@@ -136,6 +136,14 @@ retry_timer(TimeoutId id UNUSED, void *data)
     *(time_t *) data = elapsed.tv_sec;
 }
 
+/* Take ten seconds and reschedule, as a reconnect may. */
+static void
+slow_timer(TimeoutId id UNUSED, void *data)
+{
+    elapsed.tv_sec += 10;
+    *(TimeoutId *) data = prepareSleep(NULL, 30, NULL);
+}
+
 /* Schedule a retry after the wall clock moved by step seconds.  It must
    fire when its delay has passed on the elapsed clock, and not before. */
 static void
@@ -167,9 +175,11 @@ main(void)
     static const char *const full_only_expected[] = {"ABCDE"};
     Buffer buffers[4] = {NULL};
     struct innconf config = {0};
+    struct timeval timeout;
+    TimeoutId next = 0;
     size_t i;
 
-    plan(24);
+    plan(25);
     alarm(30);
     innconf = &config;
     setSigHandler(SIGHUP, SIG_IGN);
@@ -207,6 +217,14 @@ main(void)
 
     check_retry(3600);
     check_retry(-3600);
+
+    /* The time an overdue callback takes counts once in the next wait. */
+    elapsed.tv_sec = 20000;
+    prepareSleep(slow_timer, 0, &next);
+    elapsed.tv_sec = 20001;
+    ok(getTimeout(&timeout) == &timeout && timeout.tv_sec == 30,
+       "next wait measured from after a slow callback");
+    removeTimeout(next);
 
     innconf = NULL;
     return 0;
