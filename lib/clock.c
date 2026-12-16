@@ -15,7 +15,6 @@ inn_deadline_now(void)
     static bool initialized;
     static int64_t previous;
     static int64_t elapsed;
-    struct timeval now;
     int64_t sample;
     int oerrno = errno;
 #ifdef HAVE_CLOCK_MONOTONIC
@@ -27,6 +26,8 @@ inn_deadline_now(void)
     } else
 #endif
     {
+        struct timeval now;
+
 #ifdef HAVE_CLOCK_MONOTONIC
         /* Never subtract readings from different clocks. */
         if (!use_wall_clock) {
@@ -41,8 +42,6 @@ inn_deadline_now(void)
         elapsed += sample - previous;
     previous = sample;
     initialized = true;
-    now.tv_sec = elapsed / 1000000;
-    now.tv_usec = elapsed % 1000000;
     errno = oerrno;
-    return now;
+    return inn_timeval_from_usec(elapsed);
 }
