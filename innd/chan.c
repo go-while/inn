@@ -1345,7 +1345,11 @@ CHANhandle_write(CHANNEL *cp)
     CHANactivity(cp);
 #ifdef HAVE_FEED_TLS
     if (feed_encrypted(cp->fd)) {
-        count = feed_tls_write(cp->fd, &bp->data[bp->used], bp->left);
+        struct iovec iov;
+
+        iov.iov_base = &bp->data[bp->used];
+        iov.iov_len = bp->left;
+        count = feed_tls_writev(cp->fd, &iov, 1);
         if (count < 0 && errno == EAGAIN)
             return;
     } else
@@ -1574,6 +1578,7 @@ CHANreadloop(void)
                     FD_CLR(fd, &channels.sleep_set);
                     channels.sleep_count--;
                     CHANresetlastsleeping(fd);
+                    feed_forget(fd);
                     close(fd);
                     cp->fd = -1;
                 } else {

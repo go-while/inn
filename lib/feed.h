@@ -16,11 +16,13 @@ void feed_forget(int);
 #endif
 
 #ifdef HAVE_FEED_TLS
+#    include "portable/uio.h"
+
 void feed_tls_server(void);
 bool feed_encrypted(int);
 bool feed_tls_start(int, const char *);
 ssize_t feed_tls_read(int, void *, size_t);
-ssize_t feed_tls_write(int, const void *, size_t);
+ssize_t feed_tls_writev(int, const struct iovec *, int);
 #else
 #    define feed_encrypted(fd) false
 #endif

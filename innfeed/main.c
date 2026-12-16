@@ -591,16 +591,15 @@ sighup(int sig UNUSED)
 
     notice("ME reloading config file %s", configFile);
 
+    /* Reopen the log also when keeping the previous configuration, as
+       SIGHUP is how log rotation asks for it. */
     result = readConfig(configFile, NULL, false, loggingLevel > 0);
-    if (result == CONFIG_REJECTED) {
+    if (result == CONFIG_REJECTED)
         warn("ME keeping previous configuration");
-        return;
-    }
-    if (!result) {
+    else if (!result)
         die("ME config aborting, error parsing config file");
-    }
-
-    configHosts(talkToSelf);
+    else
+        configHosts(talkToSelf);
 
     notice("ME reloading log file %s", logFile);
     openLogFile();

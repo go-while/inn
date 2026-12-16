@@ -920,14 +920,9 @@ doWrite(EndPoint endp)
         ASSERT(bCount > 0);
 
 #ifdef HAVE_FEED_TLS
-        if (feed_encrypted(endp->myFd)) {
-            for (idx = 0; idx < bCount && vp[idx].iov_len == 0; idx++)
-                ;
-            i = 0;
-            if (idx < bCount)
-                i = feed_tls_write(endp->myFd, vp[idx].iov_base,
-                                   vp[idx].iov_len);
-        } else
+        if (feed_encrypted(endp->myFd))
+            i = feed_tls_writev(endp->myFd, vp, (int) bCount);
+        else
 #endif
             i = writev(endp->myFd, vp, (int) bCount);
 

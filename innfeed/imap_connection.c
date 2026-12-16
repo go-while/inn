@@ -4736,6 +4736,13 @@ printCxnInfo(Connection cxn, FILE *fp, unsigned int indentAmt)
     fprintf(fp, "%s}\n", indent);
 }
 
+/* imap_connection.c has no TLS transport; refuse tls instead of plaintext. */
+const char *
+cxnTLSUnsupported(void)
+{
+    return "tls is not supported by imapfeed";
+}
+
 /* config file load callback */
 int
 cxnConfigLoadCbk(void *data UNUSED)

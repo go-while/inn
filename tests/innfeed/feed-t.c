@@ -76,7 +76,15 @@ transfer(int from, int to, const char *message)
             received += count;
         }
         if (FD_ISSET(from, &writes)) {
-            count = feed_tls_write(from, message + sent, length - sent);
+            struct iovec iov[2];
+            size_t half = (length - sent) / 2;
+
+            /* Two buffers exercise the batching into one record. */
+            iov[0].iov_base = (char *) message + sent;
+            iov[0].iov_len = half;
+            iov[1].iov_base = (char *) message + sent + half;
+            iov[1].iov_len = length - sent - half;
+            count = feed_tls_writev(from, iov, 2);
             if (count < 0 && errno == EAGAIN)
                 continue;
             if (count <= 0 || (size_t) count > length - sent)

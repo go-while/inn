@@ -851,13 +851,10 @@ validTLS(scope *s, FILE *fp)
                 logOrPrint(LOG_ERR, fp, "ME config: tls must be a boolean");
                 return false;
             }
-#ifndef HAVE_FEED_TLS
-            if (v->v.bool_val) {
-                logOrPrint(LOG_ERR, fp,
-                           "ME config: tls requires libevent and OpenSSL");
+            if (v->v.bool_val && cxnTLSUnsupported() != NULL) {
+                logOrPrint(LOG_ERR, fp, "ME config: %s", cxnTLSUnsupported());
                 return false;
             }
-#endif
         }
     }
     return true;

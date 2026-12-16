@@ -153,36 +153,40 @@ feed_tls_read(int fd, void *buf, size_t size)
     return -1;
 }
 
-/* Charge the caller for one chunk only once it has drained.  This keeps
-   write completion, timeouts and retry ownership with the original code. */
+/* Queue up to one record from the buffers and charge the caller only once
+   it has drained.  This keeps write completion, timeouts and retry
+   ownership with the original code. */
 ssize_t
-feed_tls_write(int fd, const void *buf, size_t size)
+feed_tls_writev(int fd, const struct iovec *iov, int count)
 {
     struct session *s = sessions[fd];
+    size_t chunk, size = 0;
+    int i;
 
-    if (s->failed) {
+    for (i = 0; i < count; i++)
+        size += iov[i].iov_len;
+    if (s->failed || s->pending > size) {
         errno = EPIPE;
         return -1;
     }
     if (s->pending != 0) {
-        size_t n = s->pending;
-
-        if (n > size) {
-            errno = EPIPE;
-            return -1;
-        }
         if (evbuffer_get_length(bufferevent_get_output(s->bev)) == 0) {
+            size = s->pending;
             s->pending = 0;
-            return n;
+            return size;
         }
     } else if (s->connected) {
-        if (size > 16384)
-            size = 16384;
-        if (bufferevent_write(s->bev, buf, size) < 0) {
-            errno = EPIPE;
-            return -1;
+        for (i = 0; i < count && s->pending < 16384; i++) {
+            chunk = iov[i].iov_len;
+            if (chunk > 16384 - s->pending)
+                chunk = 16384 - s->pending;
+            if (bufferevent_write(s->bev, iov[i].iov_base, chunk) < 0) {
+                failed(s);
+                errno = EPIPE;
+                return -1;
+            }
+            s->pending += chunk;
         }
-        s->pending = size;
     }
     errno = EAGAIN;
     return -1;

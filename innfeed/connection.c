@@ -368,6 +368,17 @@ cxnConfigLoadCbk(void *data UNUSED)
 }
 
 
+const char *
+cxnTLSUnsupported(void)
+{
+#ifdef HAVE_FEED_TLS
+    return NULL;
+#else
+    return "tls requires libevent and OpenSSL";
+#endif
+}
+
+
 /*
  * Create a new Connection object and return it. All fields are
  * initialized to reasonable values.

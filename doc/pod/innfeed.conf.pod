@@ -602,7 +602,8 @@ check fails the connection without retrying in plaintext.
 
 This setting requires a build with libevent and OpenSSL.  It applies
 to new connections.  Restart B<innfeed> to replace existing connections
-immediately or to reload the trust store.
+immediately or to reload the trust store.  B<imapfeed> does not support
+TLS and refuses a configuration that enables it.
 
 =item I<force-ipv4>
 
