@@ -174,7 +174,7 @@ network_innbind_ipv4(int type, const char *address, unsigned short port)
     socket_type fd, bindfd;
 
     /* Use the generic network function when innbind is not necessary. */
-    if (innconf->port >= 1024 || geteuid() == 0) {
+    if (port >= 1024 || geteuid() == 0) {
         return network_bind_ipv4(type, address, port);
     }
 
@@ -217,7 +217,7 @@ network_innbind_ipv6(int type, const char *address, unsigned short port)
     socket_type fd, bindfd;
 
     /* Use the generic network function when innbind is not necessary. */
-    if (innconf->port >= 1024 || geteuid() == 0) {
+    if (port >= 1024 || geteuid() == 0) {
         return network_bind_ipv6(type, address, port);
     }
 
@@ -300,7 +300,7 @@ network_innbind_all(int type, unsigned short port, socket_type **fds,
     char service[16], name[INET6_ADDRSTRLEN];
 
     /* Use the generic network function when innbind is not necessary. */
-    if (innconf->port >= 1024 || geteuid() == 0) {
+    if (port >= 1024 || geteuid() == 0) {
         return network_bind_all(type, port, fds, count);
     }
 
@@ -360,7 +360,7 @@ network_innbind_all(int type, unsigned short port, socket_type **fds,
     socket_type fd;
 
     /* Use the generic network function when innbind is not necessary. */
-    if (innconf->port >= 1024 || geteuid() == 0) {
+    if (port >= 1024 || geteuid() == 0) {
         return network_bind_all(type, port, fds, count);
     }
 
