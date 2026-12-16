@@ -18,8 +18,17 @@ for my $dir ('..', '../..', '.') {
 }
 die "cannot find perl/INN/Utils/Syslog.pm\n" unless $module;
 
+my $loaded = eval { require Sys::Syslog; 1 };
+
+# On illumos, a Sys::Syslog without syslog_xs would silently bring the
+# newlines back, so report it instead of skipping.
+if ($loaded && $^O eq 'solaris' && !defined &Sys::Syslog::syslog_xs) {
+    print "1..1\nnot ok 1 - Sys::Syslog has no syslog_xs to wrap\n";
+    exit 0;
+}
+
 my $native
-  = eval { require Sys::Syslog; 1 }
+  = $loaded
   && defined &Sys::Syslog::syslog_xs
   && eval { Sys::Syslog::setlogsock('native'); 1 };
 if (!$native) {
