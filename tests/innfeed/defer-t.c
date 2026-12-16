@@ -11,8 +11,20 @@
 #include "../../innfeed/endpoint.h"
 
 static struct timeval elapsed;
+static time_t send_delay;
 static time_t retry_at;
 static EndpTCB retry_callback;
+
+/* Let send_delay seconds pass after the next reading, as while sending. */
+static struct timeval
+read_clock(void)
+{
+    struct timeval now = elapsed;
+
+    elapsed.tv_sec += send_delay;
+    send_delay = 0;
+    return now;
+}
 
 /* Run the host's callback ourselves when the requested delay expires. */
 static TimeoutId
@@ -23,7 +35,7 @@ record_sleep(EndpTCB callback, int seconds, void *data UNUSED)
     return 1;
 }
 
-#define inn_deadline_now() elapsed
+#define inn_deadline_now() read_clock()
 #define prepareSleep       record_sleep
 #include "../../innfeed/host.c"
 #undef prepareSleep
@@ -67,9 +79,11 @@ check_retries(int step)
     second = defer_article(&host, "<second@example.org>");
     is_int(5, retry_at, "second deferral preserves the first deadline");
 
+    /* Sending the first article takes a second. */
     elapsed.tv_sec = 5;
     PrivateTime += 3 + step;
     retry_at = 0;
+    send_delay = 1;
     retry_callback(host.deferredId, &host);
     ok(host.backlog == 2 && host.queuedTail->article == first
            && host.deferLen == 1 && host.deferred != NULL
