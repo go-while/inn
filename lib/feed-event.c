@@ -1,0 +1,175 @@
+/*
+ * Collect one batch of libevent notifications.  Dispatch is deliberately
+ * left to the daemons: callbacks there may delete other ready channels.
+ */
+
+#include "portable/system.h"
+
+#include "feed.h"
+#include "inn/messages.h"
+
+#ifdef HAVE_LIBEVENT
+#    include "feed-internal.h"
+#    include "inn/macros.h"
+
+struct interest {
+    struct event *event;
+    short flags;
+    short ready;
+};
+
+static struct interest slots[FD_SETSIZE];
+static struct event_base *base;
+static struct event *timer;
+static int highest;
+
+static void
+ready(evutil_socket_t fd, short flags, void *data UNUSED)
+{
+    slots[fd].ready |= flags;
+}
+
+static void
+expired(evutil_socket_t fd UNUSED, short flags UNUSED, void *data)
+{
+    bool *elapsed = data;
+
+    *elapsed = true;
+}
+
+static void
+initialize(void)
+{
+    struct event_config *config = event_config_new();
+
+    /* Both programs also watch regular files, which epoll cannot do. */
+    if (config == NULL
+        || event_config_require_features(config, EV_FEATURE_FDS) < 0)
+        die("cannot configure libevent for file descriptors");
+    base = event_base_new_with_config(config);
+    event_config_free(config);
+    if (base == NULL)
+        die("no libevent backend supporting files and sockets");
+}
+
+#    ifdef HAVE_FEED_TLS
+struct event_base *
+feed_event_base(void)
+{
+    if (base == NULL)
+        initialize();
+    return base;
+}
+#    endif
+
+void
+feed_forget(int fd)
+{
+#    ifdef HAVE_FEED_TLS
+    if (feed_encrypted(fd))
+        feed_tls_free(fd);
+#    endif
+    if (fd >= 0 && fd < FD_SETSIZE) {
+        if (slots[fd].event != NULL)
+            event_free(slots[fd].event);
+        memset(&slots[fd], 0, sizeof(slots[fd]));
+    }
+}
+
+static void
+subscribe(int fd, short flags)
+{
+    struct interest *slot = &slots[fd];
+
+    slot->ready = 0;
+    if (slot->flags == flags)
+        return;
+    feed_forget(fd);
+    if (flags != 0) {
+        slot->event = event_new(base, fd, flags | EV_PERSIST, ready, NULL);
+        if (slot->event == NULL || event_add(slot->event, NULL) < 0)
+            die("cannot watch descriptor %d with libevent", fd);
+        slot->flags = flags;
+    }
+}
+
+/*
+ * Keep the existing signal handlers.  Libevent retries interrupted system
+ * calls internally, so bound the interval before returning to check flags.
+ * innfeed passes an exception set and handles EINTR separately from a
+ * timer expiry.  innd does its periodic work on any successful wake.
+ */
+int
+feed_wait(int n, fd_set *reads, fd_set *writes, fd_set *except,
+          struct timeval *timeout)
+{
+    const struct timeval tick = {1, 0};
+    static bool elapsed;
+    bool limited, immediate = false;
+    int fd, status, count = 0;
+
+    if (base == NULL)
+        initialize();
+    if (n < 0 || n > FD_SETSIZE)
+        die("invalid descriptor count %d", n);
+    for (fd = 0; fd < n; fd++) {
+        short flags = 0;
+
+        if (FD_ISSET(fd, reads))
+            flags |= EV_READ;
+        if (FD_ISSET(fd, writes))
+            flags |= EV_WRITE;
+#    ifdef HAVE_FEED_TLS
+        if (feed_encrypted(fd)) {
+            slots[fd].flags = flags;
+            if (feed_tls_ready(fd, flags) != 0)
+                immediate = true;
+            continue;
+        }
+#    endif
+        subscribe(fd, flags);
+    }
+    /* A held channel may lose all interest while retaining its socket.
+       Only the owner may release its TLS session. */
+    for (; fd < highest; fd++)
+        if (!feed_encrypted(fd))
+            subscribe(fd, 0);
+    highest = n;
+
+    /* Socket errors are delivered as read/write readiness.  NNTP does
+       not use TCP out-of-band data. */
+    if (except != NULL)
+        FD_ZERO(except);
+    limited = timeout == NULL || timeout->tv_sec > 1;
+    elapsed = false;
+    if (timer == NULL)
+        timer = evtimer_new(base, expired, &elapsed);
+    if (timer == NULL || evtimer_add(timer, limited ? &tick : timeout) < 0)
+        die("cannot set libevent timer");
+    status =
+        event_base_loop(base, EVLOOP_ONCE | (immediate ? EVLOOP_NONBLOCK : 0));
+    evtimer_del(timer);
+    if (status < 0)
+        sysdie("libevent dispatch failed");
+
+    for (fd = 0; fd < n; fd++) {
+#    ifdef HAVE_FEED_TLS
+        if (feed_encrypted(fd))
+            slots[fd].ready = feed_tls_ready(fd, slots[fd].flags);
+#    endif
+        if (slots[fd].ready & EV_READ)
+            count++;
+        else
+            FD_CLR(fd, reads);
+        if (slots[fd].ready & EV_WRITE)
+            count++;
+        else
+            FD_CLR(fd, writes);
+    }
+    if (count == 0 && except != NULL && (!elapsed || limited)) {
+        errno = EINTR;
+        return -1;
+    }
+    return count;
+}
+#endif

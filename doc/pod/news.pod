@@ -78,6 +78,13 @@ L</Upgrading from 2.6 to 2.7> as well.
 
 =item *
 
+B<innd> and B<innfeed> can now use implicit TLS for news feeds when
+built with B<--with-libevent> and OpenSSL.  Set I<feedtlsport> in
+F<inn.conf> for incoming feeds and I<tls> and I<port-number> in
+F<innfeed.conf> for outgoing feeds.  Both are disabled by default.
+
+=item *
+
 B<innd> now unfolds header fields when writing single-line items to feeds
 configured in F<newsfeeds>.  Folded Newsgroups, Distribution, Path and Xref
 header fields could previously split a feed record across multiple lines.

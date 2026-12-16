@@ -151,6 +151,7 @@ const char *hostBindAddr6(Host host);
 
 /* get the username and password for authentication */
 const char *hostUsername(Host host);
+const char *hostTLSName(Host host);
 const char *hostPassword(Host host);
 
 /* if VAL is true then each time the host logs its stats all its

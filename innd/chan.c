@@ -15,6 +15,8 @@
 
 #include "portable/system.h"
 
+#include "../lib/feed.h"
+
 #include "portable/clock.h"
 #include <assert.h>
 
@@ -532,6 +534,7 @@ CHANclose(CHANNEL *cp, const char *name)
         WCHANremove(cp);
         RCHANremove(cp);
         SCHANremove(cp);
+        feed_forget(cp->fd);
         if (cp->fd >= 0 && close(cp->fd) < 0)
             syswarn("%s cant close %s", LogName, name);
         for (i = 0; i < channels.prioritized_size; i++)
@@ -997,7 +1000,12 @@ CHANreadtext(CHANNEL *cp)
     else
         maxbyte = innconf->maxcmdreadsize;
     TMRstart(TMR_NNTPREAD);
-    count = read(cp->fd, &bp->data[bp->used], maxbyte);
+#ifdef HAVE_FEED_TLS
+    if (feed_encrypted(cp->fd))
+        count = feed_tls_read(cp->fd, &bp->data[bp->used], maxbyte);
+    else
+#endif
+        count = read(cp->fd, &bp->data[bp->used], maxbyte);
     TMRstop(TMR_NNTPREAD);
 
     /* Solaris (at least 2.4 through 2.6) will occasionally return EAGAIN in
@@ -1285,6 +1293,7 @@ CHANhandle_read(CHANNEL *cp)
     if (cp->Type == CTfree) {
         warn("%s %d free but was in RMASK", CHANname(cp), cp->fd);
         RCHANremove(cp);
+        feed_forget(cp->fd);
         close(cp->fd);
         cp->fd = -1;
         return;
@@ -1322,6 +1331,7 @@ CHANhandle_write(CHANNEL *cp)
     if (cp->Type == CTfree) {
         warn("%s %d free but was in WMASK", CHANname(cp), cp->fd);
         WCHANremove(cp);
+        feed_forget(cp->fd);
         close(cp->fd);
         cp->fd = -1;
         return;
@@ -1333,7 +1343,14 @@ CHANhandle_write(CHANNEL *cp)
         return;
     }
     CHANactivity(cp);
-    count = CHANwrite(cp->fd, &bp->data[bp->used], bp->left);
+#ifdef HAVE_FEED_TLS
+    if (feed_encrypted(cp->fd)) {
+        count = feed_tls_write(cp->fd, &bp->data[bp->used], bp->left);
+        if (count < 0 && errno == EAGAIN)
+            return;
+    } else
+#endif
+        count = CHANwrite(cp->fd, &bp->data[bp->used], bp->left);
     if (count <= 0) {
         oerrno = errno;
         name = CHANname(cp);
@@ -1431,7 +1448,7 @@ CHANreadloop(void)
             tv.tv_sec = 0;
             tv.tv_usec = 0;
         }
-        count = select(channels.max_fd + 1, &rdfds, &wrfds, NULL, &tv);
+        count = feed_wait(channels.max_fd + 1, &rdfds, &wrfds, NULL, &tv);
         xsignal_mask();
         TMRstop(TMR_IDLE);
 

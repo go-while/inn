@@ -124,6 +124,7 @@ static const struct config config_table[] = {
     {K(datamovethreshold),          UNUMBER(16384)    },
     {K(docancels),                  STRING(NULL)      },
     {K(dontrejectfiltered),         BOOL(false)       },
+    {K(feedtlsport),                UNUMBER(0)        },
     {K(hiscachesize),               UNUMBER(256)      },
     {K(htmlstatus),                 BOOL(true)        },
     {K(icdsynccount),               UNUMBER(10)       },

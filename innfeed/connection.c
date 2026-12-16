@@ -67,6 +67,7 @@
 #    include <sys/ioctl.h>
 #endif
 
+#include "../lib/feed.h"
 #include "inn/fdflag.h"
 #include "inn/innconf.h"
 #include "inn/libinn.h"
@@ -1210,6 +1211,12 @@ connectionDone(EndPoint e, IoStatus i, Buffer *b, void *d)
         hostIpFailed(cxn->myHost);
 
         cxnSleepOrDie(cxn);
+#ifdef HAVE_FEED_TLS
+    } else if (hostTLSName(cxn->myHost) != NULL
+               && !feed_tls_start(endPointFd(e), hostTLSName(cxn->myHost))) {
+        warn("%s:%u cxnsleep cannot start TLS", peerName, cxn->ident);
+        cxnSleepOrDie(cxn);
+#endif
     } else {
         readBuffers = makeBufferArray(bufferTakeRef(cxn->respBuffer), NULL);
 

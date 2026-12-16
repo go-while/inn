@@ -103,6 +103,7 @@ typedef struct host_param_s {
     double dynBacklogHighWaterMark;
     bool backlogFeedFirst;
     char *username;
+    bool tls;
     char *password;
 } *HostParams;
 
@@ -516,6 +517,7 @@ newHostParams(HostParams p)
         params->dynBacklogHighWaterMark = BACKLOGHWM;
         params->backlogFeedFirst = false;
         params->username = NULL;
+        params->tls = false;
         params->password = NULL;
     }
     return (params);
@@ -2355,6 +2357,13 @@ hostUsername(Host host)
 
     return host->params->username;
 }
+
+const char *
+hostTLSName(Host host)
+{
+    return host->params->tls ? host->params->ipName : NULL;
+}
+
 const char *
 hostPassword(Host host)
 {
@@ -2602,6 +2611,14 @@ hostDetails(scope *s, char *name, bool isDefault, FILE *fp)
            inherit);
     GETINT(s, fp, "max-queue-size", 1, LONG_MAX, NOTREQ, p->maxChecks,
            inherit);
+    v = findValue(s, "tls", inherit);
+    if (v != NULL && v->type != boolval)
+        die("innfeed.conf: tls must be a boolean");
+    GETBOOL(s, fp, "tls", NOTREQ, p->tls, inherit);
+#ifndef HAVE_FEED_TLS
+    if (p->tls)
+        die("innfeed.conf: tls requires libevent and OpenSSL");
+#endif
     GETBOOL(s, fp, "streaming", NOTREQ, p->wantStreaming, inherit);
     GETBOOL(s, fp, "drop-deferred", NOTREQ, p->dropDeferred, inherit);
     GETBOOL(s, fp, "min-queue-connection", NOTREQ, p->minQueueCxn, inherit);

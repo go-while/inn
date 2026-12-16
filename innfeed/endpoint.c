@@ -13,6 +13,8 @@
 
 #include "portable/system.h"
 
+#include "../lib/feed.h"
+
 #include "innfeed.h"
 #include "portable/clock.h"
 #include "portable/socket.h"
@@ -267,6 +269,7 @@ delEndPoint(EndPoint ep)
     if (ep->outBuffer != NULL)
         freeBufferArray(ep->outBuffer);
 
+    feed_forget(ep->myFd);
     close(ep->myFd);
 
     /* remove from selectable bits */
@@ -534,7 +537,7 @@ Run(void)
         TMRstop(TMR_BACKLOGSTATS);
 
         TMRstart(TMR_IDLE);
-        sval = select(highestFd + 1, &rSet, &wSet, &eSet, twait);
+        sval = feed_wait(highestFd + 1, &rSet, &wSet, &eSet, twait);
         TMRstop(TMR_IDLE);
 
         timePasses();
@@ -840,7 +843,12 @@ doRead(EndPoint endp)
             vp[idx].iov_len = bufferSize(buffers[idx]) - used;
         }
 
-        n = readv(endp->myFd, vp, (int) count);
+#ifdef HAVE_FEED_TLS
+        if (feed_encrypted(endp->myFd))
+            n = feed_tls_read(endp->myFd, vp[0].iov_base, vp[0].iov_len);
+        else
+#endif
+            n = readv(endp->myFd, vp, (int) count);
         if (n > 0) {
             size_t left = (size_t) n;
 
@@ -911,7 +919,17 @@ doWrite(EndPoint endp)
         ASSERT(vp != 0);
         ASSERT(bCount > 0);
 
-        i = writev(endp->myFd, vp, (int) bCount);
+#ifdef HAVE_FEED_TLS
+        if (feed_encrypted(endp->myFd)) {
+            for (idx = 0; idx < bCount && vp[idx].iov_len == 0; idx++)
+                ;
+            i = 0;
+            if (idx < bCount)
+                i = feed_tls_write(endp->myFd, vp[idx].iov_base,
+                                   vp[idx].iov_len);
+        } else
+#endif
+            i = writev(endp->myFd, vp, (int) bCount);
 
         if (i > 0) {
             size_t writeAmt = (size_t) i;

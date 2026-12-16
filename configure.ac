@@ -492,6 +492,40 @@ INN_LIB_BLOCKLIST_OPTIONAL
 INN_LIB_CANLOCK_OPTIONAL
 INN_LIB_KRB5_OPTIONAL
 INN_LIB_OPENSSL_OPTIONAL
+
+AC_ARG_WITH([libevent],
+    [AS_HELP_STRING([--with-libevent], [use libevent for feed I/O])],
+    [], [with_libevent=no])
+AS_IF([test x"$with_libevent" != xno], [
+    AC_CHECK_HEADER([event2/event.h], [],
+        [AC_MSG_ERROR([libevent 2 headers required for --with-libevent])])
+    AC_CHECK_LIB([event], [event_base_new_with_config],
+        [FEED_LIBS="-levent"
+         AC_DEFINE([HAVE_LIBEVENT], [1], [Use libevent for feed I/O.])],
+        [AC_MSG_ERROR([libevent 2 required for --with-libevent])])
+])
+AS_IF([test x"$with_libevent" != xno && test x"$OPENSSL_LIBS" != x], [
+    INN_LIB_OPENSSL_SWITCH
+    LIBS="-levent_openssl -levent $OPENSSL_LIBS $CRYPTO_LIBS $LIBS"
+    AC_LINK_IFELSE([AC_LANG_PROGRAM([[
+#include <event2/bufferevent.h>
+#include <event2/bufferevent_ssl.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
+    ]], [[
+        SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+        SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+        X509_VERIFY_PARAM_set_hostflags(SSL_CTX_get0_param(ctx),
+                                       X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
+        bufferevent_openssl_socket_new(NULL, -1, NULL,
+                                       BUFFEREVENT_SSL_CONNECTING, 0);
+    ]])], [
+        FEED_LIBS="$OPENSSL_LDFLAGS -levent_openssl -levent $OPENSSL_LIBS $CRYPTO_LIBS"
+        AC_DEFINE([HAVE_FEED_TLS], [1], [Support implicit TLS for feeds.])
+    ], [AC_MSG_ERROR([need libevent OpenSSL support and modern TLS APIs])])
+    INN_LIB_OPENSSL_RESTORE
+])
+AC_SUBST([FEED_LIBS])
 INN_LIB_SASL_OPTIONAL
 INN_LIB_SQLITE3_OPTIONAL
 INN_LIB_SYSTEMD_DAEMON_OPTIONAL

@@ -10,7 +10,8 @@ compiled_tests = tests/authprogs/ident.t tests/authprogs/ident-response.t \
     tests/innd/retry-accept.t tests/innd/takethis-fail.t \
     tests/innd/xbatch.t tests/innd/xref-realloc.t tests/innfeed/article.t \
     tests/innfeed/buffer-limits.t tests/innfeed/buffer.t \
-    tests/innfeed/defer.t tests/innfeed/endpoint.t tests/innfeed/hostaddr.t \
+    tests/innfeed/defer.t tests/innfeed/endpoint.t \
+    tests/innfeed/feed.t tests/innfeed/hostaddr.t \
     tests/innfeed/response.t tests/innfeed/tape.t tests/innfeed/template.t \
     tests/lib/artnumber.t tests/lib/asprintf.t tests/lib/bloom.t \
     tests/lib/bloom-hiswalk.t \
@@ -234,23 +235,26 @@ innfeed_test_objects = tests/innfeed/libmain-test.a innfeed/article.o \
 tests_innfeed_defer_t_SOURCES = tests/innfeed/defer-t.c
 tests_innfeed_defer_t_LIBTOOLFLAGS = --preserve-dup-deps
 tests_innfeed_defer_t_LDADD = $(innfeed_test_objects) innfeed/tape.o \
-    $(test_storage_libs)
+    $(feed_libs) $(test_storage_libs)
 
 tests_innfeed_endpoint_t_SOURCES = tests/innfeed/endpoint-t.c
-tests_innfeed_endpoint_t_LDADD = innfeed/buffer.o $(test_libs)
+tests_innfeed_endpoint_t_LDADD = innfeed/buffer.o $(feed_libs) $(test_libs)
+
+tests_innfeed_feed_t_SOURCES = tests/innfeed/feed-t.c
+tests_innfeed_feed_t_LDADD = $(feed_libs) $(test_libs)
 
 tests_innfeed_response_t_SOURCES = tests/innfeed/response-t.c
-tests_innfeed_response_t_LDADD = innfeed/buffer.o innfeed/misc.o $(test_libs)
+tests_innfeed_response_t_LDADD = innfeed/buffer.o innfeed/misc.o $(feed_libs) $(test_libs)
 
 tests_innfeed_hostaddr_t_SOURCES = tests/innfeed/hostaddr-t.c
 tests_innfeed_hostaddr_t_LIBTOOLFLAGS = --preserve-dup-deps
 tests_innfeed_hostaddr_t_LDADD = $(innfeed_test_objects) innfeed/tape.o \
-    $(test_storage_libs)
+    $(feed_libs) $(test_storage_libs)
 
 tests_innfeed_tape_t_SOURCES = tests/innfeed/tape-t.c
 tests_innfeed_tape_t_LIBTOOLFLAGS = --preserve-dup-deps
 tests_innfeed_tape_t_LDADD = $(innfeed_test_objects) innfeed/host.o \
-    $(test_storage_libs)
+    $(feed_libs) $(test_storage_libs)
 
 tests_innfeed_template_t_SOURCES = tests/innfeed/template-t.c
 tests_innfeed_template_t_LDADD = innfeed/template.o $(test_libs)

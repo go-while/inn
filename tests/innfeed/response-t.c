@@ -145,6 +145,12 @@ hostMaxChecks(Host h UNUSED)
 }
 
 const char *
+hostTLSName(Host h UNUSED)
+{
+    return NULL;
+}
+
+const char *
 hostPassword(Host h UNUSED)
 {
     return NULL;
