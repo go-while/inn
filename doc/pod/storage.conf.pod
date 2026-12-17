@@ -233,6 +233,9 @@ for the C<cnfs> storage method must have an options: field specifying
 the metacycbuff into which articles matching that entry should be stored;
 see cycbuff.conf(5) for details on metacycbuffs.
 
+See I<cnfscheckfudgesize> in inn.conf(5) for the optional check of
+article sizes recorded in cycbuffs.
+
 Advantages: By far the fastest of all storage methods (except for C<trash>),
 since it eliminates the overhead of dealing with a file system and creating
 new files.  Unlike all other storage methods, it does not require manual
@@ -258,9 +261,11 @@ are the hexadecimal components of the arrival time, and C<CF> is a
 hardcoded extension.  (The arrival time, in seconds since the epoch,
 is converted to hexadecimal and interpreted as C<0xaabbccdd>, with
 C<aa>, C<bb>, and C<cc> used to build the path.)  This method does not
-have self-expire functionality (meaning B<expire> has to run periodically
-to delete old articles, as well as cancelled articles if I<immediatecancel>
-is not set to true in F<inn.conf>).  EXPENSIVESTAT is false for this method.
+have self-expire functionality, so B<expire> has to run periodically to
+delete old articles.  C<timecaf> caches cancellations until a later
+cancellation targets a different CAF file or the storage manager flushes
+the cache.  Set I<immediatecancel> in inn.conf(5) to force an immediate
+flush.  EXPENSIVESTAT is false for this method.
 
 A given CAF file contains all the articles received during a time frame of
 4 minutes or so (256 seconds), and is limited to 262,144 articles and about
@@ -308,7 +313,7 @@ spool.
 =item B<tradspool>
 
 Traditional spool, or C<tradspool>, is the traditional news article storage
-format.  Each article is stored in an individual text file named:
+format.  Each article is stored in an individual file named:
 
     <patharticles>/news/group/name/nnnnn
 
@@ -336,6 +341,10 @@ traffic tend to create a bottleneck because of inefficiencies in storing large
 numbers of article files in a single directory.  It consumes more inodes and
 requires a nightly B<expire> program to delete old articles out of the news
 spool.
+
+The C<tradspool> storage method requires I<storeonxref> to be true in
+F<inn.conf>.  The I<wireformat> setting controls the format in which
+articles are written to the spool.  See inn.conf(5) for both settings.
 
 =item B<trash>
 
