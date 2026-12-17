@@ -212,10 +212,10 @@ be removed.  Using this keyword disables this function.
 =item B<norotate>
 
 By default, log processing includes rotating and cleaning out log files.
-Using this keyword disables the rotating and cleaning aspect of the log
-processing: the logs files are only scanned for information and no contents
-are altered.  This keyword has no effect if the B<nologs> keyword is used.
-The B<norotate> keyword is passed on to B<scanlogs> if it is invoked.
+This keyword passes B<norotate> to B<scanlogs> to skip log rotation and
+log archive cleanup.  B<scanlogs> still requests a server pause while copying
+the logs, and reporting can update F<unwanted.log>.  See scanlogs(8) for
+details.  This keyword has no effect if B<nologs> is used.
 
 =item B<nostat>
 

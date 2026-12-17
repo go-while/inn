@@ -15,8 +15,8 @@ reside in the I<pathlog> directory set in F<inn.conf> (see newslog(5) for
 further details about these log files).  It is normally invoked by the
 news.daily(8) script which performs daily server maintenance tasks.
 
-It invokes C<ctlinnd flushlogs> to close the news and error log files,
-rename them to add C<.old> to the file names and open fresh news and
+It invokes C<ctlinnd flushlogs> when rotating to close the news and error
+logs, rename them to add C<.old> to the file names and open fresh news and
 error logs; the F<active> file is also flushed to disk, along with the
 history database.
 
@@ -43,10 +43,19 @@ Only one option is currently accepted:
 
 =item B<norotate>
 
-Using this option disables the rotating and cleaning aspect of the log
-processing: the logs files are only scanned for information and no contents
-are altered.  If B<scanlogs> is invoked more than once a day, the B<norotate>
-option should be used to prevent premature log cleaning.
+Use this option for extra runs during the day to skip log rotation and
+log archive cleanup.  B<innreport> can still rotate its HTML archives.
+B<scanlogs> requests that B<innd> pause while it copies the logs for the
+report, then requests that B<innd> resume.  It runs B<innreport> on the
+copies without B<-notdaily>, so the report can still update
+F<unwanted.log>.  Repeated reports over the same log entries can count
+those entries again.
+
+To report on logs already collected separately, pass those files directly
+to B<innreport> with B<-notdaily> to skip daily updates and B<-nohtml>
+for a text-only report.
+
+    innreport -f /path/to/innreport.conf -notdaily -nohtml /path/to/news.notice
 
 =back
 
