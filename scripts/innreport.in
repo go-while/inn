@@ -387,11 +387,10 @@ my $unrecognize_max = 0;
 my @unrecognize;
 my ($total_line, $total_size) = (0, 0);
 my ($suffix, $HTML_output, %prog_type, %prog_size);
-my ($current_year, $local_timezone);
+my $current_year;
 {
     my $local_time = localtime(time);
     $current_year = $local_time->year;
-    $local_timezone = $local_time->strftime("%z");
 }
 
 my $HTML_header = '';
@@ -504,10 +503,12 @@ while (!eof()) {
 
                 # Use the local time zone if logging is in UTC.
                 if ("$timezone" eq "+0000") {
-                    $t = Time::Piece->strptime(
-                        "$1 " . $local_timezone,
-                        "%Y-%m-%dT%T %z",
-                    );
+                    # Parse the UTC wall clock as UTC, then render it in the
+                    # report host's local time so the event lands in the
+                    # right hour.  Appending the local offset and parsing
+                    # with %z instead shifted the clock the wrong way.
+                    $t = localtime(
+                        Time::Piece->strptime("$1", "%Y-%m-%dT%T")->epoch);
                 } else {
                     $t = Time::Piece->strptime("$1", "%Y-%m-%dT%T");
                 }
