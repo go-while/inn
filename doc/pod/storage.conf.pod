@@ -246,6 +246,22 @@ because old articles are overwritten automatically.  Attacks on Usenet,
 such as flooding or massive amounts of spam, can result in wanted articles
 expiring much faster than intended (with no warning).
 
+To locate an article given its storage token, use B<sm -c>.  For
+example, with a buffer named C<ONE> configured at F</export/cycbuffs/one>:
+
+    sm -c '@032A4F4E4500000000000000002000000002@'
+
+After the token, the decoder displays these fields (shown on two lines
+here):
+
+    method=cnfs class=42 buffer=ONE block=32 blocksize=4096
+    cycnum=2 file=/export/cycbuffs/one
+
+Multiply C<block> by C<blocksize> to obtain the byte offset in the
+buffer file, 131072 in this example.  C<cycnum> identifies the pass
+through the buffer when the article was stored.  Decoding the token
+does not check whether the article is still in the buffer.
+
 =item B<timecaf>
 
 This method stores multiple articles in one file, whose name is based on
