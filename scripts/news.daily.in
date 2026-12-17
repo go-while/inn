@@ -25,6 +25,7 @@
 ##      notdaily             Not a daily run, and therefore implies nologs
 ##      postexec=xxx         Path to a program to run after expiring
 ##      procbatchdir=xxx     Directory in which to run procbatch
+##      subject=xxx          Subject of the report e-mail
 ##      tmpdir=xxx           Working directory for `sort' and such
 ##      /full/path           Path to a program to run before expiring
 
@@ -81,6 +82,7 @@ EXPDIR=
 EXPIREFLAGS="-v1"
 EXPIREOVER=expireover
 LOWMARKFILE=
+MAILSUBJ=
 RMFILE=
 
 HISTDIR="$(dirname ${HISTORY})"
@@ -190,6 +192,16 @@ for I; do
         POSTEXEC=$(expr "${I}" : 'postexec=\(.*\)')
         POSTPROGRAMS="${POSTPROGRAMS} ${POSTEXEC}"
         ;;
+    Xsubject=*)
+        MAILSUBJ=${I#subject=}
+        case "${MAILSUBJ}" in
+        *"$(printf '\r')"* | *"
+"*)
+            echo "The report subject must fit on one line" >&2
+            exit 1
+            ;;
+        esac
+        ;;
     *)
         echo "Unknown flag ${I}" 1>&2
         exit 1
@@ -198,14 +210,18 @@ for I; do
 done
 
 ##  Setup mail subject and command.
-if ${DAILY}; then
-    MAILSUBJ="${HOSTNAME} Daily Usenet report for ${DATE}"
-else
-    MAILSUBJ="${HOSTNAME} intermediate Usenet report for ${DATE}"
+if [ -z "${MAILSUBJ}" ]; then
+    if ${DAILY}; then
+        MAILSUBJ="${HOSTNAME} Daily Usenet report for ${DATE}"
+    else
+        MAILSUBJ="${HOSTNAME} intermediate Usenet report for ${DATE}"
+    fi
 fi
+# Expand MAILSUBJ as a quoted argument when the command is run.
+MAILREPORT="${MAILCMD} -a '${ADDHEADER}' -s \"\${MAILSUBJ}\" ${NEWSMASTER}"
 if ${DOMAIL}; then
     MAIL="cut -c 1-1022 | ${SED} -e 's/^~/~~/' | \
-      ${MAILCMD} -a '${ADDHEADER}' -s '${MAILSUBJ}' ${NEWSMASTER}"
+      ${MAILREPORT}"
 else
     MAIL="cut -c 1-1022 | ${SED} -e 's/^~/~~/'"
 fi
@@ -241,7 +257,7 @@ if ${DOMAIL}; then
     ##  Try to get a temporary file.
     TEMP=${TMPDIR}/doex$$
     test -f ${TEMP} && {
-        echo "Temporary file ${TEMP} exists" | eval ${MAIL}
+        echo "Temporary file ${TEMP} exists" | eval "${MAIL}"
         exit 1
     }
     touch ${TEMP}
@@ -288,7 +304,7 @@ shlock -p $$ -f ${LOCK} || {
     (
         echo "$0: Locked by $(cat ${LOCK})"
         ${INNSTAT}
-    ) | eval ${MAIL}
+    ) | eval "${MAIL}"
     exit 1
 }
 
@@ -366,7 +382,7 @@ if ${DOEXPIRE}; then
             (
                 echo "$0: Cannot throttle while innwatch paused"
                 ${INNSTAT}
-            ) | eval ${MAIL}
+            ) | eval "${MAIL}"
             exit 1
         }
         ;;
@@ -396,7 +412,7 @@ if ${DOEXPIRE}; then
             (
                 echo "$0: Cannot throttle news"
                 ${INNSTAT}
-            ) | eval ${MAIL}
+            ) | eval "${MAIL}"
             exit 1
         }
     fi
@@ -429,7 +445,7 @@ if ${DOEXPIRE}; then
             (
                 echo "$0: No new history files"
                 ${INNSTAT}
-            ) | eval ${MAIL}
+            ) | eval "${MAIL}"
             ##  Remove the possible reserve mode (in case expire was killed).
             if (ctlinnd mode | grep "Reserved ${REASON}" >/dev/null); then
                 ctlinnd -s reserve "" 2>/dev/null
@@ -461,7 +477,7 @@ if ${DOEXPIRE}; then
             (
                 echo "$0: Cannot unthrottle news"
                 ${INNSTAT}
-            ) | eval ${MAIL}
+            ) | eval "${MAIL}"
             ##  Remove the possible reserve mode (in case expire was killed).
             if (ctlinnd mode | grep "Reserved ${REASON}" >/dev/null); then
                 ctlinnd -s reserve "" 2>/dev/null
@@ -588,8 +604,7 @@ fi
 if ${DOMAIL}; then
     ##  Stop using the temp file, and mail captured output.
     exec 1>&3 2>&1 3>&-
-    MAIL="${MAILCMD} -a '${ADDHEADER}' -s '${MAILSUBJ}' ${NEWSMASTER}"
-    test -s ${TEMP} && cat ${TEMP} | ${SED} -e 's/^~/~~/' | eval ${MAIL}
+    test -s ${TEMP} && ${SED} -e 's/^~/~~/' "${TEMP}" | eval "${MAILREPORT}"
     rm -f ${TEMP}
 fi
 

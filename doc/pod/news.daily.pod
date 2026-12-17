@@ -11,7 +11,8 @@ B<news.daily> [B<delayrm>] [B<expctl>=I<path>] [B<expdir>=I<path>]
 [B<lowmark>] [B<mailto>=I<address>] [B<noexpire>] [B<noexpireover>]
 [B<noexplog>] [B<nologs>] [B<nomail>] [B<noprocbatch>] [B<norenumber>]
 [B<norm>] [B<norotate>] [B<nostat>] [B<notdaily>] [B<postexec>=I<program>]
-[B<procbatchdir>=I<path>] [B<tmpdir>=I<path>] [I</path/to/a/program>]
+[B<procbatchdir>=I<path>] [B<subject>=I<text>] [B<tmpdir>=I<path>]
+[I</path/to/a/program>]
 
 =head1 DESCRIPTION
 
@@ -245,6 +246,15 @@ B<innfeed> are running or when its configuration file is not the default one,
 the B<procbatchdir> keyword can be used to specify the path of the backlog
 directory.  This keyword can be used more than once in the command-line,
 permitting specifying several backlog directories.
+
+=item B<subject>=I<text>
+
+Use I<text> as the subject of the e-mail report.  The subject must be a
+single line.  Quote the argument if the subject contains spaces, for
+example C<'subject=Usenet report for feed A'>.
+If the keyword is omitted or I<text> is empty, the subject includes the
+host name and date and indicates whether this is a daily or intermediate
+report.  This keyword has no effect when B<nomail> is specified.
 
 =item B<tmpdir>=I<path>
 

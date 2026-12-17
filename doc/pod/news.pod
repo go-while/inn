@@ -192,6 +192,13 @@ ovsqlite overview method.
 
 =item *
 
+B<news.daily> accepts a B<subject> keyword to set the subject of its
+report e-mail.  This lets administrators distinguish reports from
+multiple INN instances on the same host.  The default subject now
+preserves the spacing of the date.
+
+=item *
+
 The use of the I<domain> parameter is now disambiguated:
 
 =over 2
