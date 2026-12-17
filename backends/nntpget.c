@@ -204,6 +204,7 @@ main(int ac, char *av[])
     char *path;
     int i;
     struct tm *gt;
+    time_t server_time = (time_t) -1;
     struct stat Sb;
     SITE *Remote;
     SITE *Local = NULL;
@@ -294,6 +295,34 @@ main(int ac, char *av[])
         /* Ask the server for a list of what's new. */
         if (Groups == NULL)
             Groups = "*";
+
+        /* With -u, record the server's own clock now, before NEWNEWS, as the
+           checkpoint for the next invocation (RFC 3977 7.5).  Using the server
+           time rather than this host's time at the end of the run avoids clock
+           skew and loses no article that arrives while this transfer runs.  A
+           server without DATE leaves server_time unset, and the checkpoint
+           falls back to the local write time below. */
+        if (Update) {
+            if (!SITEwrite(Remote, "DATE", 4) || !SITEread(Remote, buff))
+                sysdie("cannot query the date from %s", Remote->Name);
+            if (atoi(buff) == NNTP_INFO_DATE) {
+                char d[9], h[7];
+
+                p = buff + 3;
+                while (*p == ' ')
+                    p++;
+                if (strlen(p) >= 14) {
+                    memcpy(d, p, 8);
+                    d[8] = '\0';
+                    memcpy(h, p + 8, 6);
+                    h[6] = '\0';
+                    server_time = parsedate_nntp(d, h, false);
+                }
+            }
+            if (server_time == (time_t) -1)
+                warn("cannot read server date; checkpoint will use local time");
+        }
+
         snprintf(buff, sizeof(buff), "NEWNEWS %s %s", Groups, Since);
         if (!SITEwrite(Remote, buff, (int) strlen(buff))
             || !SITEread(Remote, buff))
@@ -494,6 +523,16 @@ main(int ac, char *av[])
                 STAToffered, STATsent, STATrejected);
         if (ferror(F) || fclose(F) == EOF)
             sysdie("cannot update %s", Update);
+        /* Checkpoint the server time captured before NEWNEWS, not the local
+           time of this write. */
+        if (server_time != (time_t) -1) {
+            struct timeval tv[2];
+
+            tv[0].tv_sec = tv[1].tv_sec = server_time;
+            tv[0].tv_usec = tv[1].tv_usec = 0;
+            if (utimes(Update, tv) < 0)
+                syswarn("cannot set the timestamp on %s", Update);
+        }
     }
 
     exit(clean ? 0 : 1);
