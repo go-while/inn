@@ -21,6 +21,10 @@ be available on the remote server.  Only one of the B<-f>, B<-t> or B<-u>
 option may be given at the same time; B<-n> can be specified only if one
 of the other three options is in use.
 
+For recurring retrieval by newsgroup, see pullnews(1).  It tracks progress
+by article number for each group on each remote server without using
+C<NEWNEWS>.
+
 If authentication credentials are present for the remote server in the
 F<passwd.nntp> file in I<pathetc>, then B<nntpget> will use them to
 authenticate.
@@ -87,6 +91,6 @@ POD by Julien Élie.
 
 =head1 SEE ALSO
 
-innd(8), passwd.nntp(5).
+innd(8), passwd.nntp(5), pullnews(1).
 
 =cut

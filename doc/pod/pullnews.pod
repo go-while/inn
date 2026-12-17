@@ -40,6 +40,10 @@ run on must have feeding access to the destination news server.
 B<pullnews> is designed for very small sites that do not want to bother
 setting up traditional peering and is not meant for handling large feeds.
 
+To retrieve articles by known Message-ID from a single server, see
+nntpget(1).  It reads the list from standard input and writes the articles
+to standard output by default.
+
 In case you have running peers and don't want to propagate them the
 articles you are pulling from upstream servers, you should add a fake
 hop with the B<-F> flag to all the pulled articles, and add that very
@@ -389,6 +393,6 @@ contrib script by Kai Henningsen, adding again S<6 other> flags.
 
 =head1 SEE ALSO
 
-incoming.conf(5), rnews(1).
+incoming.conf(5), nntpget(1), rnews(1).
 
 =cut
