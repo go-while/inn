@@ -184,15 +184,21 @@ The meanings of these fields are:
 
 =item seconds
 
-The time since B<innfeed> connected to the host or since the statistics
-were reset by a C<final> log entry.
+In a C<checkpoint> entry, the time since the previous checkpoint or the
+start of the current statistics period.  In a C<final> entry, the time
+since the current statistics period began.
 
 =item offered
 
-The number of IHAVE commands sent to the host if it is not in streaming
-mode.  The sum of the number of TAKETHIS commands sent when no-CHECK mode
-is in effect plus the number of CHECK commands sent in streaming mode
-(when no-CHECK mode is not in effect).
+The number of offer attempts.  B<innfeed> counts IHAVE in non-streaming
+mode, CHECK in streaming mode, and TAKETHIS when no-CHECK mode is in
+effect.  It counts these commands as it prepares them for writing, so
+an offer can be counted even if the connection drops before the peer
+receives it.
+
+A retry can count as another offer.  If the connection switches into
+no-CHECK mode between preparing a CHECK and preparing its TAKETHIS,
+both commands can count for the same article.
 
 =item accepted
 
@@ -247,12 +253,12 @@ The number of article entries that were read from the F<.input> backlog file.
 
 =item deferred
 
-The first number is the number of articles that the host told B<innfeed>
-to retry later by sending a 431 or 436 response.  B<innfeed> immediately
-puts these articles back on the tail of the queue.
+The first number counts deferrals processed after a 431 or 436 response.
+B<innfeed> queues these articles to retry later.  A deferral that
+I<drop-deferred> treats as a refusal is included in C<refused> instead.
 
-The second number is the average (mean) size of deferred articles during
-the previous logging interval.
+The second number is the average number of articles waiting in the
+deferred queue during the checkpoint interval.
 
 =item requeued
 
@@ -272,6 +278,13 @@ to <100% full.  The last number is the percentage of the time that the
 queue was totally full.
 
 =back
+
+In a C<checkpoint> entry, C<offered> and the counts for peer responses
+cover events since the previous checkpoint.  An offer can be counted
+in one checkpoint and its reply in a later one.  In no-CHECK mode, an
+article missing from the spool can also be counted as C<missing>
+before any offer is counted.  The disposition counts therefore need
+not add up to C<offered>.
 
 If the B<-z> option is used (see below), then when the peer stats are
 generated, each connection will log its stats too.  For example, for
