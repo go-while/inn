@@ -247,15 +247,15 @@ processed.
 
 =item B<-g> I<max>
 
-Ignore any newsgroup with more than I<max> levels.  For example, C<-g 6>
-would ignore:
+Ignore any newsgroup with more than I<max> levels.  Each ASCII dot in
+the name counts as one level.  For example, C<-g 6> would ignore:
 
     alt.feinstien.votes.to.trash.freedom.of.speech
-    alt.senator.exon.enemy.of.the.internet
-    alt.crypto.export.laws.dumb.dumb.dumb
 
 but would not ignore:
 
+    alt.senator.exon.enemy.of.the.internet
+    alt.crypto.export.laws.dumb.dumb.dumb
     alt.feinstien.acts.like.a.republican
     alt.exon.amendment
     alt.crypto.export.laws
