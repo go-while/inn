@@ -218,6 +218,22 @@ should see messages in F<news.notice> that look like:
 
 where C<ONE> will be whatever you called your cycbuff.
 
+=head1 INSPECTING BUFFERS AND RECOVERING ARTICLES
+
+Use cnfsstat(8) to see buffer usage for the CNFS storage rules in
+F<storage.conf>.  Its B<-a> option uses history to estimate the age
+of the oldest article in each buffer when possible.
+
+Use C<cnfsheadconf -c ONE> to inspect the header of the buffer named
+C<ONE> in F<cycbuff.conf>.  Header inspection is read-only by default.
+The B<-w> option prompts for changes to the header.  Stop INN before
+using that option.
+
+To retrieve an article from a configured buffer, pass its storage
+token to sm(8).  If the token is missing because the history database
+was lost, see makehistory(8) for rebuilding history from the spool.
+A rebuild can only find articles still present in the spool.
+
 =head1 HISTORY
 
 Written by Katsuhiro Kondou <kondou@nec.co.jp> for InterNetNews.
@@ -225,6 +241,7 @@ Rewritten into POD by Russ Allbery <eagle@eyrie.org>.
 
 =head1 SEE ALSO
 
-ctlinnd(8), innd(8), nnrpd(8), sm(8), storage.conf(5).
+cnfsheadconf(8), cnfsstat(8), ctlinnd(8), innd(8), makehistory(8),
+nnrpd(8), sm(8), storage.conf(5).
 
 =cut
