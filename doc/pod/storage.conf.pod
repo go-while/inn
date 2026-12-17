@@ -269,6 +269,22 @@ feeding at high speed bunches of articles between two servers; you'll then
 want to limit it to that amount of articles during the time frame when a CAF
 file stores newly arrived articles.
 
+For example, an article that arrives at C<0x6553f12a> seconds since the
+epoch and is stored in class 42 (hexadecimal C<2a>) goes into this file:
+
+    <patharticles>/timecaf-2a/53/65f1.CF
+
+Pass a storage token from history to C<sm -c> to find the CAF file and
+the article's sequence number within it.  For example:
+
+    sm -c '@042A006553F1000300000000000000000000@'
+
+The C<file=> field gives the path using I<patharticles> from
+F<inn.conf>, and C<seqnum=3> identifies the article within that file.
+The C<time=> field gives the start of the file's time interval in
+seconds since the epoch (C<1700000000> in this example).  The command
+decodes the token without checking whether the CAF file exists.
+
 Advantages: It is roughly four times faster than C<timehash> for article
 writes, since much of the file system overhead is bypassed, while still
 retaining the same fine control over article retention time.
