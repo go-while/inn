@@ -109,6 +109,11 @@ opens the history database.
 
 =item *
 
+B<sm> B<-c> now reports the correct article number for tradspool tokens
+written on the same host when C<unsigned long> is 64 bits wide.
+
+=item *
+
 With I<overcachesize> set to C<0>, B<tradindexed> now closes group
 files after each operation or when a search ends.  Previously, writers
 could run out of file descriptors when caching was disabled.

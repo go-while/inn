@@ -466,34 +466,34 @@ tradspool_init(SMATTRIBUTE *attr)
 }
 
 /*
-**  The token is @05nnxxxxxxxxyyyyyyyy0000000000000000@
-**  where "05" is the tradspool method number,
-**  "nn" the hexadecimal value of the storage class,
-**  "xxxxxxxx" the name of the primary newsgroup (as defined
-**  in <pathspool>/tradspool.map),
-**  "yyyyyyyy" the article number in the primary newsgroup.
-**
-**  innconf->patharticles + '/news/group/path/yyyyyyyy'
-**  where "news/group/path" is the path of the primary newsgroup
-**  (as defined in <pathspool>/tradspool.map),
-**  "yyyyyyyy" the article number in the primary newsgroup.
+**  Following the method and class bytes, MakeToken stores the primary
+**  group ID and article number in network order, each in a native
+**  unsigned long slot.  The group ID refers to tradspool.map.  The
+**  corresponding path is <patharticles>/news/group/path/article-number.
 */
+static void
+DecodeToken(const TOKEN *token, unsigned long *ngnum, unsigned long *artnum)
+{
+    memcpy(ngnum, &token->token[0], sizeof(*ngnum));
+    memcpy(artnum, &token->token[sizeof(*ngnum)], sizeof(*artnum));
+    *ngnum = ntohl(*ngnum);
+    *artnum = ntohl(*artnum);
+}
+
 char *
 tradspool_explaintoken(const TOKEN token)
 {
     char *text;
     char *path;
-    uint32_t ngnum;
-    uint32_t artnum;
+    unsigned long ngnum;
+    unsigned long artnum;
 
-    memcpy(&ngnum, &token.token[0], sizeof(ngnum));
-    memcpy(&artnum, &token.token[4], sizeof(artnum));
-
+    DecodeToken(&token, &ngnum, &artnum);
     path = TokenToPath(token);
 
     xasprintf(&text, "method=tradspool class=%u ngnum=%lu artnum=%lu file=%s",
-              (unsigned int) token.class, (unsigned long) ntohl(ngnum),
-              (unsigned long) ntohl(artnum), path != NULL ? path : "");
+              (unsigned int) token.class, ngnum, artnum,
+              path != NULL ? path : "");
 
     if (path != NULL)
         free(path);
@@ -564,10 +564,7 @@ TokenToPath(TOKEN token)
 
     CheckNeedReloadDB(false);
 
-    memcpy(&ngnum, &token.token[0], sizeof(ngnum));
-    memcpy(&artnum, &token.token[sizeof(ngnum)], sizeof(artnum));
-    artnum = ntohl(artnum);
-    ngnum = ntohl(ngnum);
+    DecodeToken(&token, &ngnum, &artnum);
 
     ng = FindNGByNum(ngnum);
     if (ng == NULL) {
@@ -1408,10 +1405,7 @@ tradspool_ctl(PROBETYPE type, TOKEN *token, void *value)
         if ((ann = (struct artngnum *) value) == NULL)
             return false;
         CheckNeedReloadDB(false);
-        memcpy(&ngnum, &token->token[0], sizeof(ngnum));
-        memcpy(&artnum, &token->token[sizeof(ngnum)], sizeof(artnum));
-        artnum = ntohl(artnum);
-        ngnum = ntohl(ngnum);
+        DecodeToken(token, &ngnum, &artnum);
         ng = FindNGByNum(ngnum);
         if (ng == NULL) {
             CheckNeedReloadDB(true);
