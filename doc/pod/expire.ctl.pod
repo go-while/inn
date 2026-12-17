@@ -19,6 +19,13 @@ Blank lines and lines beginning with a number sign (C<#>) are ignored.
 All other lines should be in one of two formats.  The order of the file is
 significant, and the last matching entry will be used.
 
+A comment may also follow a rule on the same line.  The first number sign
+on a line starts a comment, which continues to the end of the line.
+Trailing whitespace before a comment or the end of a line is ignored.
+Since inncheck(8) rejects inline comments and trailing whitespace, put
+comments on separate lines and remove trailing whitespace to make the
+file pass its syntax check.
+
 The first format specifies how long to keep history entries for articles
 that aren't present in the news spool.  These are articles that have
 either already expired, or articles which the server rejected (when
@@ -152,7 +159,7 @@ When I<groupbaseexpiry> is true (the default):
     # plus one.
     /remember/:11
 
-    # Most articles stay for two weeks, ignoring Expires header fields.
+    # Keep most articles for two weeks, ignoring Expires header fields.
     *:A:14:14:14
 
     # Accept Expires header fields in moderated newsgroups for up to
