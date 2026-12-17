@@ -360,6 +360,7 @@ tests/lib/bloom.t
 tests/lib/bloom-hiswalk.t
 tests/lib/buffer.t
 tests/lib/canlock.t
+tests/lib/clock.t
 tests/lib/concat.t
 tests/lib/conffile.t
 tests/lib/confparse.t
@@ -392,6 +393,7 @@ tests/lib/network/addr-ipv4.t
 tests/lib/network/addr-ipv6.t
 tests/lib/network/client.t
 tests/lib/network/server.t
+tests/lib/network/timeout.t
 tests/lib/newsuser.t
 tests/lib/pread.t
 tests/lib/pwrite.t

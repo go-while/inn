@@ -362,6 +362,13 @@ continues through the remaining checks.
 
 =item *
 
+Timed network connections, reads and writes now keep their original
+deadline across signals and partial transfers.  Previously, a signal
+could restart the entire wait.  Each address tried when connecting
+still has its own timeout.
+
+=item *
+
 The B<ident> resolver now connects to the correct port when its B<-p> option is
 given a service name instead of a number.  It no longer reads or writes outside
 its buffer when a client's ident server sends an overlong or malformed reply,
@@ -475,6 +482,14 @@ When SQLite uses WAL mode, B<ovsqlite-server> now commits a transaction after
 existing row and transaction-time limits.  This shortens the delay before
 direct readers see articles on a low-traffic server.  It does not guarantee
 immediate visibility after acceptance, and non-WAL batching is unchanged.
+
+=item *
+
+B<innd>, B<ovdb_server> and B<ovsqlite-server> now use a monotonic clock
+when available for incoming peer holds, reader timeouts and SQLite
+transaction deadlines.  Previously, setting the system clock back could
+extend these waits by the size of the clock change.  The same clock now
+measures profiling intervals and listener retry delays.
 
 =item *
 
