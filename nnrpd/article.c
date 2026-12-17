@@ -369,12 +369,11 @@ nnrpd_tombstone_refresh(void)
 }
 
 
-bool
-ARTinstorebytoken(TOKEN token)
+static bool
+artinstorebytoken(TOKEN token, bool overstats)
 {
     ARTHANDLE *art;
     struct timeval stv = {0, 0};
-    bool overstats;
 
     /* Fast path: if both expiretombstone and nnrpdcheckart are
      * enabled and the cache loads, the cancels.tombstone log
@@ -399,8 +398,6 @@ ARTinstorebytoken(TOKEN token)
         return !tombstone_present(nnrpd_tombstone, &token);
     }
 
-    /* XXX This isn't really overstats, is it? */
-    overstats = PERMaccessconf->nnrpdoverstats;
     if (overstats)
         stv = inn_deadline_now();
     art = SMretrieve(token, RETR_STAT);
@@ -411,6 +408,12 @@ ARTinstorebytoken(TOKEN token)
         return true;
     }
     return false;
+}
+
+bool
+ARTinstorebytoken(TOKEN token)
+{
+    return artinstorebytoken(token, false);
 }
 
 /*
@@ -1208,7 +1211,8 @@ CMDover(int ac, char *av[])
         if (overstats)
             OVERtime += inn_elapsed_usec(stv, inn_deadline_now());
         if (len == 0
-            || (PERMaccessconf->nnrpdcheckart && !ARTinstorebytoken(token))) {
+            || (PERMaccessconf->nnrpdcheckart
+                && !artinstorebytoken(token, overstats))) {
             if (overstats) {
                 OVERmiss++;
                 stv = inn_deadline_now();

@@ -222,6 +222,12 @@ the new one.
 
 =item *
 
+The C<artcheck> field in B<nnrpd>'s overview statistics now measures
+only time spent checking articles for OVER and XOVER.  Checks for other
+commands no longer contribute to this field.
+
+=item *
+
 On systems with a 32-bit C<long>, B<nnrpd> could log incorrect byte counts
 in C<artstats> and C<overstats> when either total reached S<2 GiB> in one
 session.  B<nnrpd> now uses wider counters for bytes, articles, overview

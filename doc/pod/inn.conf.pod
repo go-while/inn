@@ -1080,9 +1080,10 @@ B<expireover> reconciles overview.
 
 Note that the fast path is also gated on I<expiretombstone>; both
 must be true to take effect.  The I<nnrpdoverstats> C<artcheck>
-counter reflects only the slow C<SMretrieve> path, so the syslog
-field will appear smaller when the fast path is doing most of the
-work.
+counter measures time spent in C<SMretrieve> existence checks for OVER
+and XOVER only.
+The syslog field will appear smaller when the fast path is doing most
+of the work.
 
 You may also want to see the I<groupexactcount> parameter in readers.conf(5)
 which controls the computing of the estimated article count returned in NNTP
