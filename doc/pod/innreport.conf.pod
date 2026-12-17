@@ -26,12 +26,18 @@ default {> and ends with C<};>.  Each line in the section consists of an
 option name followed with one or more spaces or tabulations, its value and
 a semi-colon C<;>.
 
-The I<display_conf_file> option defines the name of the display configuration
-file to use.  This file, located in I<libpath>, has the same syntax as
-F<innreport.conf>.  If you want to use a custom display configuration, just
-rename the default F<innreport-display.conf> file to another name, and set
-it in I<display_conf_file> (otherwise, F<innreport-display.conf> will be
-overwritten each time you update INN).
+=head1 DISPLAY CONFIGURATION
+
+The I<display_conf_file> option names the file in I<libpath> that controls
+the contents and layout of reports.  It uses the same syntax as
+F<innreport.conf>.  To customize it, copy F<innreport-display.conf> to a
+new name in I<libpath>, such as F<innreport-display.local.conf>, and set
+I<display_conf_file> in the I<default> section of F<innreport.conf>:
+
+    display_conf_file "innreport-display.local.conf";
+
+INN upgrades overwrite the supplied file.  After an upgrade, compare your
+copy with the new supplied file to pick up changes to the report definitions.
 
 Sections defined in the display configuration file are used to parameterize
 the display, how and what to report, but should not normally be changed
@@ -62,8 +68,10 @@ prefixed with a rank number),
 
 =item *
 
-I<text>, I<html>, and I<skip> (boolean values to configure whether a given
-section should be present in respectively text, HTML or both reports),
+I<text> and I<html> (set either to C<false> to hide the section body
+in that report) and I<skip> (set to C<true> to omit the section from
+both reports).  With C<html false>, the HTML index may still link to
+the absent section.  Use C<skip true> to omit the index entry as well.
 
 =item *
 
@@ -71,6 +79,12 @@ I<top> (the maximum number of values to display); you can specify
 different values for text and HTML reports with I<top_text> and I<top_html>.
 
 =back
+
+For example, to hide the list of hosts offering articles to B<rnews> from
+the text report while keeping it in HTML reports, add the following line
+inside the existing C<section rnews_host> block in your copy:
+
+    text false;
 
 =head1 OPTIONS
 
