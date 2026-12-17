@@ -211,6 +211,7 @@ main(int ac, char *av[])
     bool Offer;
     bool Error;
     bool Verbose = false;
+    bool clean = true;
     char *Update;
     char *p;
 
@@ -336,7 +337,8 @@ main(int ac, char *av[])
             SITEquit(Remote);
             exit(1);
         }
-        fseeko(F, 0, SEEK_SET);
+        if (fseeko(F, 0, SEEK_SET) < 0)
+            sysdie("cannot rewind the Message-ID list");
     }
 
     if (Offer) {
@@ -361,9 +363,19 @@ main(int ac, char *av[])
             if (!SITEwrite(Local, buff, (int) strlen(buff))
                 || !SITEread(Local, buff)) {
                 syswarn("cannot offer %s", mesgid);
+                clean = false;
                 break;
             }
-            if (atoi(buff) != NNTP_CONT_IHAVE)
+            i = atoi(buff);
+            if (i == NNTP_FAIL_IHAVE_DEFER) {
+                /* The local server is deferring; stop and keep the
+                   checkpoint so these articles are retried later. */
+                syswarn("deferred by %s: %s", Local->Name, mesgid);
+                printf("%s\n", mesgid);
+                clean = false;
+                break;
+            }
+            if (i != NNTP_CONT_IHAVE)
                 continue;
         }
 
@@ -373,13 +385,24 @@ main(int ac, char *av[])
             || !SITEread(Remote, buff)) {
             syswarn("cannot get %s", mesgid);
             printf("%s\n", mesgid);
+            clean = false;
             break;
         }
         if (atoi(buff) != NNTP_OK_ARTICLE) {
+            if (atoi(buff) != NNTP_FAIL_MSGID_NOTFOUND) {
+                /* Not a missing article but a transient or operational
+                   failure (for example 403 or 480): stop and keep the
+                   checkpoint rather than skip past the article. */
+                syswarn("%s to %s", buff, mesgid);
+                printf("%s\n", mesgid);
+                clean = false;
+                break;
+            }
             if (Offer) {
                 SITEwrite(Local, ".", 1);
                 if (!SITEread(Local, buff)) {
                     syswarn("no reply after %s", mesgid);
+                    clean = false;
                     break;
                 }
             }
@@ -409,6 +432,7 @@ main(int ac, char *av[])
         }
         if (Error) {
             printf("%s\n", mesgid);
+            clean = false;
             break;
         }
         STATsent++;
@@ -418,6 +442,7 @@ main(int ac, char *av[])
             if (!SITEread(Local, buff)) {
                 syswarn("no reply after %s", mesgid);
                 printf("%s\n", mesgid);
+                clean = false;
                 break;
             }
             i = atoi(buff);
@@ -425,6 +450,7 @@ main(int ac, char *av[])
                 continue;
             if (i == NNTP_FAIL_IHAVE_DEFER) {
                 printf("%s\n", mesgid);
+                clean = false;
                 break;
             }
             syswarn("%s to %s", buff, mesgid);
@@ -440,6 +466,8 @@ main(int ac, char *av[])
             printf("%s\n", mesgid);
             STATgot++;
         }
+    if (ferror(F))
+        clean = false;
     fclose(F);
 
     /* Remove our temp file. */
@@ -451,8 +479,15 @@ main(int ac, char *av[])
     if (Offer)
         SITEquit(Local);
 
-    /* Update timestamp file? */
-    if (Update) {
+    /* A write error on stdout (for example a full disk) loses article data
+       without any other sign, so treat it as a failed transfer. */
+    if (fflush(stdout) == EOF || ferror(stdout))
+        clean = false;
+
+    /* Update the timestamp file, but only after a fully successful transfer
+       (see nntpget.pod).  A partial transfer must leave the checkpoint alone
+       so that the next invocation retries from where it left off. */
+    if (Update && clean) {
         if ((F = fopen(Update, "w")) == NULL)
             sysdie("cannot update %s", Update);
         fprintf(F, "got %lu offered %lu sent %lu rejected %lu\n", STATgot,
@@ -461,6 +496,6 @@ main(int ac, char *av[])
             sysdie("cannot update %s", Update);
     }
 
-    exit(0);
+    exit(clean ? 0 : 1);
     /* NOTREACHED */
 }
