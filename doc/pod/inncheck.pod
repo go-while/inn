@@ -34,16 +34,24 @@ Valid values for I<file> are:
     active
     control.ctl
     control.ctl.local
+    distrib.pats
     expire.ctl
     incoming.conf
     inn.conf
     innfeed.conf
     moderators
     newsfeeds
+    newsgroups
     nntpsend.ctl
     passwd.nntp
     readers.conf
     storage.conf
+    subscriptions
+
+As INN can run without the F<distrib.pats> and F<subscriptions> files,
+B<inncheck> only reports them as missing when they are explicitly given
+on the command line.  A missing F<newsgroups> file is reported
+whenever that file is checked.
 
 =head1 OPTIONS
 
@@ -146,8 +154,9 @@ Written by Brendan Kehoe <brendan@cygnus.com> and Rich Salz
 
 =head1 SEE ALSO
 
-active(5), control.ctl(5), expire.ctl(5), hissqlite(5), history(5),
-incoming.conf(5), inn.conf(5), innfeed.conf(5), moderators(5), newsfeeds(5),
-nntpsend.ctl(5), passwd.nntp(5), readers.conf(5), storage.conf(5).
+active(5), control.ctl(5), distrib.pats(5), expire.ctl(5), hissqlite(5),
+history(5), incoming.conf(5), inn.conf(5), innfeed.conf(5), moderators(5),
+newsfeeds(5), newsgroups(5), nntpsend.ctl(5), passwd.nntp(5), readers.conf(5),
+storage.conf(5), subscriptions(5).
 
 =cut

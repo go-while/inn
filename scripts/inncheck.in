@@ -7,6 +7,7 @@
 use strict;
 use warnings;
 
+use Errno qw(ENOENT);
 use Getopt::Long;
 
 ##  inncheck extensively uses octal numbers in bitwise operations and file
@@ -27,6 +28,7 @@ my %paths = (
     'control.ctl'       => "$INN::Config::ctlfile",
     'control.ctl.local' => "$INN::Config::ctlfile.local",
     'ctlprogs'          => "$INN::Config::pathcontrol",
+    'distrib.pats'      => "$INN::Config::pathetc/distrib.pats",
     'expire.ctl'        => "$INN::Config::expirectl",
     'history'           => "$INN::Config::history",
     'incoming.conf'     => "$INN::Config::pathetc/incoming.conf",
@@ -42,6 +44,7 @@ my %paths = (
     'most_logs'         => "$INN::Config::pathlog",
     'newsbin'           => "$INN::Config::pathbin",
     'newsfeeds'         => "$INN::Config::newsfeeds",
+    'newsgroups'        => "$INN::Config::newsgroups",
     'newsetc'           => "$INN::Config::pathetc",
     'newslib'           => "$INN::Config::newslib",
     'nnrpd'             => "$INN::Config::pathbin/nnrpd",
@@ -55,6 +58,7 @@ my %paths = (
     'spool'             => "$INN::Config::patharticles",
     'spoolnews'         => "$INN::Config::pathincoming",
     'storage.conf'      => "$INN::Config::pathetc/storage.conf",
+    'subscriptions'     => "$INN::Config::pathetc/subscriptions",
 );
 
 ##  The sub's that check the config files.
@@ -62,16 +66,26 @@ my %checklist = (
     'active'            => \&active,
     'control.ctl'       => \&control_ctl,
     'control.ctl.local' => \&control_ctl,
+    'distrib.pats'      => \&distrib_pats,
     'expire.ctl'        => \&expire_ctl,
     'incoming.conf'     => \&incoming_conf,
     'inn.conf'          => \&inn_conf,
     'innfeed.conf'      => \&innfeed_conf,
     'moderators'        => \&moderators,
     'newsfeeds'         => \&newsfeeds,
+    'newsgroups'        => \&newsgroups,
     'nntpsend.ctl'      => \&nntpsend_ctl,
     'passwd.nntp'       => \&passwd_nntp,
     'readers.conf'      => \&readers_conf,
     'storage.conf'      => \&storage_conf,
+    'subscriptions'     => \&subscriptions,
+);
+
+##  The files INN can run without.  They are only reported as missing when
+##  explicitly asked for on the command line.
+my %optional = (
+    'distrib.pats'  => 1,
+    'subscriptions' => 1,
 );
 
 ##  The modes of the config files we can check.
@@ -99,7 +113,7 @@ my $exitval = 0;
 ##  Command line arguments.
 ##  Note that $perms can be 1 (if --perm), 0 (if --noperm)
 ##  and -1 (the default, when no flag is specified).
-my ($all, $verbose, $pedantic, $fix, $perms, $pfx, @todo)
+my ($all, $verbose, $pedantic, $fix, $perms, $pfx, @todo, %asked)
   = (0, 0, 0, 0, -1, '', ());
 
 $0 =~ s@.*/@@;
@@ -441,6 +455,60 @@ sub control_ctl {
         $act = "verify" if ($act =~ /^verify-.+/);
         eprint "$file:$line: unknown action `$act'\n"
           if (!defined $control_actions{$act} && $msg !~ /^\//);
+    }
+    return;
+}
+
+##
+##  distrib.pats
+##
+sub distrib_pats {
+    my ($weight, $pattern, $value);
+
+  INPUTDISTRIBPATS:
+    while (<$IN>) {
+        $line++;
+        chomp;
+        next INPUTDISTRIBPATS if /^#/ || /^$/;
+
+        ##  A weight does not begin with a dot.  In response to LIST
+        ##  DISTRIB.PATS, nnrpd does not send a line beginning with a single
+        ##  dot, and news clients remove the first of two leading dots.
+        if (/^\./) {
+            eprint "$file:$line: starts with a dot\n";
+            next INPUTDISTRIBPATS;
+        }
+
+        ##  nnrpd takes the lines beginning with a semicolon or a space for
+        ##  comments in response to LIST DISTRIB.PATS.  With two colons, they
+        ##  are nonetheless used for posts.  Without, they are ignored like
+        ##  the documented comments, which begin with a number sign.
+        if (/^[; ]/) {
+            if (/^[^:]*:[^:]*:/) {
+                eprint "$file:$line: starts with `"
+                  . substr($_, 0, 1)
+                  . "': not listed by nnrpd, but used for posts\n";
+            } elsif ($pedantic) {
+                eprint "$file:$line: starts with `"
+                  . substr($_, 0, 1)
+                  . "': comments should begin with `#'\n";
+            }
+            next INPUTDISTRIBPATS;
+        }
+
+        unless (($weight, $pattern, $value) = /^([^:]*):([^:]*):(.*)$/) {
+            eprint "$file:$line: malformed line.\n";
+            next INPUTDISTRIBPATS;
+        }
+
+        eprint "$file:$line: bad weight `$weight'\n"
+          if $weight !~ /^\d+$/;
+        eprint "$file:$line: weight should be greater than zero\n"
+          if $pedantic && $weight =~ /^0+$/;
+        eprint "$file:$line: missing pattern\n"
+          if $pattern eq "";
+        eprint "$file:$line: distribution not encoded in UTF-8\n"
+          if !utf8::decode($value);
     }
     return;
 }
@@ -894,6 +962,53 @@ sub newsfeeds {
 }
 
 ##
+##  newsgroups
+##
+sub newsgroups {
+    my ($group, $desc, %groups);
+
+  INPUTNEWSGROUPS:
+    while (<$IN>) {
+        $line++;
+        chomp;
+
+        if (/^$/) {
+            eprint "$file:$line: empty line\n";
+            next INPUTNEWSGROUPS;
+        }
+
+        ##  A newsgroup name does not begin with a dot.  In response to LIST
+        ##  NEWSGROUPS, nnrpd does not send a line beginning with a single
+        ##  dot, and news clients remove the first of two leading dots.
+        if (/^\./) {
+            eprint "$file:$line: starts with a dot\n";
+            next INPUTNEWSGROUPS;
+        }
+
+        unless (($group, $desc) = /^([^\s]+)\t+(.*)$/) {
+            eprint "$file:$line: malformed line"
+              . " (no tabulation after the newsgroup name?)\n";
+            next INPUTNEWSGROUPS;
+        }
+
+        eprint "$file:$line: group `$group' already appeared\n"
+          if $groups{$group}++;
+        eprint "$file:$line: control character in description\n"
+          if $desc =~ /[\x00-\x1F]/;
+        eprint "$file:$line: missing description\n"
+          if $pedantic && $desc =~ /^\s*$/;
+        eprint "$file:$line: moderation status should be given with"
+          . " ` (Moderated)' at the end of the description\n"
+          if $pedantic
+          && $desc =~ /\(moderated\)/i
+          && $desc !~ / \(Moderated\)$/;
+        eprint "$file:$line: description not encoded in UTF-8\n"
+          if $pedantic && !utf8::decode($desc);
+    }
+    return;
+}
+
+##
 ##  nntpsend.ctl
 ##
 sub nntpsend_ctl {
@@ -1064,6 +1179,34 @@ sub storage_conf {
           . "not a valid storage method: $method.\n"
           unless $method
           =~ /^(?:cnfs|timecaf|timehash|tradspool|trash|<global scope>)$/;
+    }
+    return;
+}
+
+##
+##  subscriptions
+##
+sub subscriptions {
+    my (%groups);
+
+  INPUTSUBSCRIPTIONS:
+    while (<$IN>) {
+        $line++;
+        chomp;
+
+        ##  The file has no comments:  nnrpd sends every line in response
+        ##  to LIST SUBSCRIPTIONS, except for the ones beginning with a single
+        ##  dot.  The names innd does not accept for a new newsgroup, and the
+        ##  ones with a comma, are reported.
+        if (/^$/) {
+            eprint "$file:$line: empty line\n";
+        } elsif (length($_) > 497) {
+            eprint "$file:$line: newsgroup name exceeds 497 bytes\n";
+        } elsif (/^[.#]/ || /[\s,:!\/]/ || /^\d+$/ || /\.\./ || /\.$/) {
+            eprint "$file:$line: not a newsgroup name\n";
+        } elsif ($groups{$_}++) {
+            eprint "$file:$line: group `$_' already appeared\n";
+        }
     }
     return;
 }
@@ -1273,6 +1416,7 @@ foreach (@ARGV) {
         Usage("Can't check `$k'")
           if !defined $checklist{$k};
         push(@todo, $k);
+        $asked{$k} = 1;
         $paths{$k} = $v;
         next ARG;
     }
@@ -1280,6 +1424,7 @@ foreach (@ARGV) {
     Usage("Can't check `$_'")
       if !defined $checklist{$_};
     push(@todo, $_);
+    $asked{$_} = 1;
 }
 
 Usage("Can't use `--fix' without `--perm'")
@@ -1294,6 +1439,9 @@ foreach my $workfile (@todo) {
     $file = $paths{$workfile};
     next ACTION unless $file;    # skip if set to empty value by user
     if (!-f $file) {
+        next ACTION
+          if $optional{$workfile} && !$asked{$workfile}
+          && !-e $file && $! == ENOENT && !-l $file;
         eprint "$file:0: file missing\n";
         next ACTION;
     }
@@ -1312,4 +1460,4 @@ foreach my $workfile (@todo) {
 
 check_all_perms()
   if $perms == 1;
-exit($exitval);
+exit($exitval ? 1 : 0);

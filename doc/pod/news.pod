@@ -214,6 +214,16 @@ but the second batch replaced the first before it could be processed.
 
 =item *
 
+B<inncheck> now also checks the syntax of the F<distrib.pats>, F<newsgroups>
+and F<subscriptions> files, which B<nnrpd> serves to news clients with the
+LIST command.  It notably reports the lines beginning with a dot, newsgroup
+descriptions not separated from the newsgroup name by a tabulation, and
+newsgroups listed twice.  The default syntax check includes these files and
+reports a missing F<newsgroups> file.  B<inncheck> now exits with status 1
+for any number of reported errors.
+
+=item *
+
 The LIST OVERVIEW.FMT command now advertises the byte count and line count
 metadata in their preferred format (C<:bytes> and C<:lines>) to news clients
 which have previously sent a CAPABILITIES command.  Other news clients still
