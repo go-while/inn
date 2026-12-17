@@ -55,12 +55,17 @@ $(sample_configs): support/fixconfig
 	$(MKDIR_P) "$(@D)"
 	$(SHELL) support/fixconfig "$(srcdir)/$@.in" "$@"
 
+# Exit status 2 from gzip is only a warning, so rnews must not see it.
 $(unbatch_scripts): Makefile
 	$(MKDIR_P) "$(@D)"
-	@case $@ in \
+	@gzwarn=' || { s=$$?; test $$s -eq 2 || exit $$s; }'; \
+	case $@ in \
 	    */bunbatch) cmd='exec $(BZIP2) -d -c';; \
-	    */c7unbatch) cmd='decode | $(UNCOMPRESS)';; \
-	    */gunbatch) cmd='exec $(GZIP) -d -c';; \
+	    */c7unbatch) cmd='decode | $(UNCOMPRESS)'; \
+	        case '$(UNCOMPRESS)' in \
+	            '$(GZIP) -d') cmd="$$cmd$$gzwarn";; \
+	        esac;; \
+	    */gunbatch) cmd='$(GZIP) -d -c'"$$gzwarn";; \
 	esac; printf '%s\n' '#! $(SHELL)' "$$cmd" > "$@"
 	chmod 755 "$@"
 

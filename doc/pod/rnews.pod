@@ -141,6 +141,10 @@ filenames do not begin with C<.>, attempting to send them to the server
 again.  It's a good idea to run this periodically out of cron to pick up
 any articles spooled due to temporary server unavailability.
 
+If an unpacker fails, B<rnews> reports the failure and leaves the original
+file in I<pathincoming>, even if some articles have already been sent.
+A B<gzip> warning (exit status 2) is not considered a failure.
+
 =item B<-v>
 
 Enable verbose mode, with more traces, notably logging the reason why

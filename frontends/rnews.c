@@ -12,6 +12,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <syslog.h>
@@ -31,6 +32,11 @@ typedef struct _HEADER {
     int size;
 } HEADER;
 
+typedef struct _CHILD {
+    pid_t pid;
+    bool gzip;
+} CHILD;
+
 
 static bool additionalUnpackers = true;
 static bool backupBad = false;
@@ -43,6 +49,15 @@ static char *remoteServer;
 static FILE *FromServer;
 static FILE *ToServer;
 static char UNPACK[] = "gzip";
+
+/* The unpackers started for the current input. */
+static CHILD *Children = NULL;
+static size_t ChildCount = 0;
+static size_t ChildSize = 0;
+
+/* Input already read for an unpacker which could not be started. */
+static char Consumed[SMBUF];
+static size_t ConsumedLength = 0;
 /* clang-format off */
 static HEADER RequiredHeaders[] = {
     {"Message-ID", 10},
@@ -61,13 +76,14 @@ static HEADER RequiredHeaders[] = {
 
 
 /*
-**  Open up a pipe to a process with fd tied to its stdin.  Return a
-**  descriptor tied to its stdout or -1 on error.
+**  Feed the current input to an unpacker and replace it with the unpacker's
+**  output.  Keep spoolfd open in the parent to retain the spool file lock.
 */
-static int
-StartChild(int fd, const char *path, const char *argv[])
+static bool
+StartChild(int *fdp, int spoolfd, const char *path, const char *argv[])
 {
     int pan[2];
+    int fd = *fdp;
     int i;
     pid_t pid;
 
@@ -79,7 +95,9 @@ StartChild(int fd, const char *path, const char *argv[])
     for (i = 0; (pid = fork()) < 0; i++) {
         if (i == (long) innconf->maxforks) {
             syswarn("cannot fork %s, spooling", path);
-            return -1;
+            close(pan[PIPE_READ]);
+            close(pan[PIPE_WRITE]);
+            return false;
         }
         notice("cannot fork %s, waiting", path);
         sleep(60);
@@ -87,7 +105,10 @@ StartChild(int fd, const char *path, const char *argv[])
 
     /* Run the child, with redirection. */
     if (pid == 0) {
+        xsignal(SIGPIPE, SIG_DFL);
         close(pan[PIPE_READ]);
+        if (spoolfd >= 0 && spoolfd != fd)
+            close(spoolfd);
 
         /* Stdin comes from our old input. */
         if (fd != STDIN_FILENO) {
@@ -113,27 +134,79 @@ StartChild(int fd, const char *path, const char *argv[])
     }
 
     close(pan[PIPE_WRITE]);
-    close(fd);
-    return pan[PIPE_READ];
+    if (fd != spoolfd)
+        close(fd);
+    *fdp = pan[PIPE_READ];
+
+    if (ChildCount == ChildSize) {
+        ChildSize += 4;
+        Children = xreallocarray(Children, ChildSize, sizeof(CHILD));
+    }
+    Children[ChildCount].pid = pid;
+    Children[ChildCount].gzip = (strcmp(path, INN_PATH_GZIP) == 0);
+    ChildCount++;
+    return true;
 }
 
 
 /*
-**  Wait for the specified number of children.
+**  Save the input already read when an unpacker cannot be started, so that
+**  it can be spooled along with the rest.  Always returns false.
 */
-static void
-WaitForChildren(int n)
+static bool
+KeepConsumed(const char *data, size_t length)
+{
+    memcpy(Consumed, data, length);
+    ConsumedLength = length;
+    return false;
+}
+
+
+/*
+**  Reap the unpackers started for the current input.  With check, wait for
+**  each of them and return false if any failed; otherwise, as for direct
+**  input, do not block.  parsed is false if reading stopped early, in which
+**  case closing the pipe is expected to stop a writer with SIGPIPE.  Exit
+**  status 2 from gzip is only a warning.
+*/
+static bool
+WaitForChildren(bool check, bool parsed)
 {
     pid_t pid;
+    int status;
+    size_t i;
+    bool ok = true;
 
-    while (--n >= 0) {
-        pid = waitpid(-1, NULL, WNOHANG);
-        if (pid == (pid_t) -1 && errno != EINTR) {
-            if (errno != ECHILD)
-                syswarn("cannot wait");
-            break;
+    for (i = 0; i < ChildCount; i++) {
+        do {
+            pid = waitpid(Children[i].pid, &status, check ? 0 : WNOHANG);
+        } while (pid == (pid_t) -1 && errno == EINTR);
+        if (pid == (pid_t) -1) {
+            if (check || errno != ECHILD)
+                syswarn("cannot wait for unpacker for %s", InputFile);
+            ok = false;
+            continue;
+        }
+        if (!check)
+            continue;
+        if (WIFSIGNALED(status)) {
+            if (parsed || WTERMSIG(status) != SIGPIPE)
+                warn("unpacker for %s terminated by signal %d", InputFile,
+                     WTERMSIG(status));
+            ok = false;
+        } else if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+            if (Children[i].gzip && WEXITSTATUS(status) == 2) {
+                notice("gzip warning while unpacking %s", InputFile);
+                continue;
+            }
+            /* A shell reports a command killed by a signal this way. */
+            if (parsed || WEXITSTATUS(status) != 128 + SIGPIPE)
+                warn("unpacker for %s exited with status %d", InputFile,
+                     WEXITSTATUS(status));
+            ok = false;
         }
     }
+    return ok;
 }
 
 
@@ -490,7 +563,7 @@ ReadLine(char *p, int size, int fd)
 **  Unpack a single batch.
 */
 static bool
-UnpackOne(int *fdp, size_t *countp)
+UnpackOne(int *fdp, int spoolfd)
 {
     char path[(SMBUF * 2) + 1];
     char *p;
@@ -503,7 +576,7 @@ UnpackOne(int *fdp, size_t *countp)
     bool HadCount;
     bool SawCunbatch;
 
-    *countp = 0;
+    ChildCount = 0;
     for (SawCunbatch = false, HadCount = false;;) {
         /* Get the first character. */
         if ((i = read(*fdp, &buff[0], 1)) < 0) {
@@ -536,10 +609,8 @@ UnpackOne(int *fdp, size_t *countp)
             cargv[1] = "-d";
             cargv[2] = NULL;
             lseek(*fdp, 0, 0); /* Back to the beginning */
-            *fdp = StartChild(*fdp, INN_PATH_GZIP, cargv);
-            if (*fdp < 0)
-                return false;
-            (*countp)++;
+            if (!StartChild(fdp, spoolfd, INN_PATH_GZIP, cargv))
+                return KeepConsumed(buff, 2);
             SawCunbatch = true;
             continue;
         }
@@ -574,10 +645,8 @@ UnpackOne(int *fdp, size_t *countp)
             cargv[0] = UNPACK;
             cargv[1] = "-d";
             cargv[2] = NULL;
-            *fdp = StartChild(*fdp, INN_PATH_GZIP, cargv);
-            if (*fdp < 0)
-                return false;
-            (*countp)++;
+            if (!StartChild(fdp, spoolfd, INN_PATH_GZIP, cargv))
+                goto nochild;
             SawCunbatch = true;
             continue;
         }
@@ -605,11 +674,8 @@ UnpackOne(int *fdp, size_t *countp)
                     *p = '\0';
                     break;
                 }
-            *fdp = StartChild(*fdp, path, cargv);
-            if (*fdp < 0) {
-                return false;
-            }
-            (*countp)++;
+            if (!StartChild(fdp, spoolfd, path, cargv))
+                goto nochild;
             continue;
         } else {
             warn("bad_format unknown command %s", buff);
@@ -617,6 +683,12 @@ UnpackOne(int *fdp, size_t *countp)
         }
     }
     return true;
+
+nochild:
+    /* ReadLine replaced the newline of the command line with a nul. */
+    len = strlen(buff);
+    buff[len] = '\n';
+    return KeepConsumed(buff, len + 1);
 }
 
 
@@ -633,7 +705,7 @@ Unspool(void)
     bool ok;
     struct stat Sb;
     char hostname[SMBUF];
-    int fd;
+    int fd, spoolfd;
     size_t i;
     char *uuhost;
 
@@ -682,20 +754,22 @@ Unspool(void)
             strlcpy(hostname, InputFile, i + 1);
             UUCPHost = hostname;
         }
-        ok = UnpackOne(&fd, &i);
-        WaitForChildren(i);
+        spoolfd = fd;
+        ok = UnpackOne(&fd, spoolfd);
+        /* Close the pipe before waiting if parsing stopped before EOF. */
+        if (fd != spoolfd)
+            close(fd);
+        if (!WaitForChildren(true, ok))
+            ok = false;
         UUCPHost = uuhost;
 
-        /* If UnpackOne returned true, the article has been dealt with one way
-           or the other, so remove it.  Otherwise, leave it in place; either
-           we got an unknown error from the server or we got a deferral, and
-           for both we want to try later. */
+        /* Remove a batch only after processing and unpacking both succeed. */
         if (ok) {
             if (unlink(InputFile) < 0)
                 syswarn("cannot remove %s", InputFile);
         }
 
-        close(fd);
+        close(spoolfd);
     }
     closedir(dp);
 
@@ -718,7 +792,7 @@ Spool(int fd, int mode)
     char *tmpspool, *spoolfile, *p;
     char buff[BUFSIZ];
     int count;
-    int status;
+    int status = 0;
 
     if (mode == 'N')
         exit(9);
@@ -730,8 +804,14 @@ Spool(int fd, int mode)
     if (fchmod(spfd, BATCHFILE_MODE) < 0)
         sysdie("cannot chmod temporary batch file %s", tmpspool);
 
+    /* Start with anything already read but not processed. */
+    if (ConsumedLength > 0 && xwrite(spfd, Consumed, ConsumedLength) < 0) {
+        syswarn("cannot write to %s", tmpspool);
+        status++;
+    }
+
     /* Read until we there is nothing left. */
-    for (status = 0, count = 0; (i = read(fd, buff, sizeof buff)) != 0;) {
+    for (count = 0; (i = read(fd, buff, sizeof buff)) != 0;) {
         /* Break out on error. */
         if (i < 0) {
             syswarn("cannot read after %d", count);
@@ -824,7 +904,6 @@ main(int ac, char *av[])
 {
     int fd;
     int i;
-    size_t count;
     int mode;
     char buff[SMBUF];
     int port = NNTP_PORT;
@@ -966,15 +1045,19 @@ main(int ac, char *av[])
     fdflag_close_exec(fileno(ToServer), true);
 
     /* Execute the command. */
-    if (mode == 'U')
+    if (mode == 'U') {
+        /* An ignored SIGCHLD would lose the unpackers' exit statuses. */
+        xsignal(SIGCHLD, SIG_DFL);
         Unspool();
-    else {
-        if (!UnpackOne(&fd, &count)) {
-            lseek(fd, 0, 0);
+    } else {
+        if (!UnpackOne(&fd, -1)) {
+            /* A successful rewind also recovers what was already read. */
+            if (lseek(fd, 0, 0) == 0)
+                ConsumedLength = 0;
             Spool(fd, mode);
         }
         close(fd);
-        WaitForChildren(count);
+        WaitForChildren(false, true);
     }
 
     /* Tell the server we're quitting, get his okay message. */

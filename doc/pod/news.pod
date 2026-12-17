@@ -208,6 +208,19 @@ I<virtualhost> is not set.
 
 =item *
 
+B<rnews -U> now reports unpacker failures and keeps the original batch in
+the incoming spool, even if some articles have already been sent.  A
+B<gzip> warning, such as about ignored trailing garbage, is not considered
+a failure.
+
+=item *
+
+When B<rnews> cannot fork an unpacker while reading from a pipe, the
+spooled batch now includes the batch command or compression magic number
+already read.
+
+=item *
+
 XBATCH transfers now use unique spool file names.  Previously, two batches
 completed in the same second on one connection received successful responses,
 but the second batch replaced the first before it could be processed.
