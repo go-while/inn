@@ -208,6 +208,11 @@ I<virtualhost> is not set.
 
 =item *
 
+B<inncheck> now accepts double-quoted values spanning multiple lines in
+F<innfeed.conf> and F<storage.conf>.
+
+=item *
+
 XBATCH transfers now use unique spool file names.  Previously, two batches
 completed in the same second on one connection received successful responses,
 but the second batch replaced the first before it could be processed.

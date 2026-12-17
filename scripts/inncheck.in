@@ -133,44 +133,93 @@ sub spacious {
 
 ##  Get the next "word" from an incoming.conf-like config file.
 ##  Skip over comments and deliver double quoted strings as one word,
-##  without the quotes.  Don't allow multi-line strings, to be safe
-##  with all the different parsers.
-my @stack;
+##  without the quotes.  A caller may describe its parser's syntax with:
+##    quoted  pattern matching the next part of a quoted string; $1 is its
+##            text and $2 is a closing quote, an empty string at the end of
+##            a line, or a backslash continuing the line without a newline
+##    word    pattern matching an unquoted word
+##    buffer  size of the input buffer used by the storage parser
 
 sub get_config_word {
-    if (!@stack) {
-        while (<$IN>) {
-            $line++;
-            chomp;
+    my ($syntax, $tokens) = @_;
+    my $quoted = $syntax && $syntax->{'quoted'};
+    my $word = ($syntax && $syntax->{'word'}) || qr/\G \s*  ([^#"\s]+)  /x;
+
+    if (!@$tokens) {
+        while (defined(my $input = <$IN>)) {
+            if ($syntax
+                && $syntax->{'buffer'}
+                && length($input) >= $syntax->{'buffer'} - 1)
+            {
+                eprint "$file:$.: input line too long\n";
+            }
+            chomp $input;
 
             while (1) {
                 my @res;
-                last if /\G \s*  $/gcx;              # skip empty lines
-                last if /\G \s* \#/gcx;              # and comments
-                @res = /\G \s*  ([^#"\s]+)  /gcx;    # extract simple words
-                @res = /\G \s* "(.*?[^\\])" /gcx     # or quoted strings
-                  if (!@res);
+                my $start_line = $.;
+                last if $input =~ /\G \s*  $/gcx;    # empty lines
+                last if $input =~ /\G \s* \#/gcx;    # comments
+                @res = $input =~ /$word/gc;          # simple words
+                if (!@res) {
+                    if ($quoted && $input =~ /\G (\s*) " /gcx) {
+                        # CONFgetword keeps the whitespace before the
+                        # quote, except one delimiter after a word.
+                        my $lead = length($1);
+                        $lead-- if $lead && $-[0] > 0;
+                        my $value = '';
+                        while (1) {
+                            last if $input !~ /$quoted/gc;
+                            $value .= $1;
+                            my $end = $2;
+                            if ($end eq '"') {
+                                @res = ($value);
+                                last;
+                            }
+                            my $next = <$IN>;
+                            last if !defined $next;
+                            # CONFgetword keeps the opening quote and
+                            # replaces the line ending with a newline.
+                            if ($syntax->{'buffer'}
+                                && length($value) + 2 + $lead + length($next)
+                                >= $syntax->{'buffer'} - 1)
+                            {
+                                eprint
+                                  "$file:$start_line: quoted value too long\n";
+                            }
+                            chomp $next;
+                            $input = $next;
+                            pos($input) = 0;
+                            $value .= "\n" if $end ne '\\';
+                        }
+                    } else {
+                        @res = $input =~ /\G \s* "(.*?[^\\])" /gcx;
+                    }
+                }
 
                 if (!@res) {
-                    eprint "$file:$line: possibly malformed line "
+                    eprint "$file:$start_line: possibly malformed line "
                       . "(runaway quote / empty pair of quotes?)\n";
                     last;
                 }
 
-                push @stack, @res;
-                last if pos == length;
+                push @$tokens, map { [$_, $start_line] } @res;
+                last if pos($input) == length($input);
             }
-            last if @stack;
+            last if @$tokens;
         }
     }
 
-    return shift @stack;
+    my $token = shift @$tokens;
+    return undef if !defined $token;
+    $line = $token->[1];
+    return $token->[0];
 }
 
 # nnrpd resolves relative include paths against pathetc, even for nested
 # includes.  Only reject files already on the current include chain.
 sub include_readers_file {
-    my ($name, $parents) = @_;
+    my ($name, $parents, $tokens) = @_;
     if (!defined $name) {
         eprint "$file:$line: missing include filename\n";
         return;
@@ -193,8 +242,9 @@ sub include_readers_file {
             return;
         }
     }
-    push @{$parents}, [$IN, $file, $line, @stack];
-    ($IN, $file, $line, @stack) = ($input, $path, 0);
+    push @{$parents}, [$IN, $file, $line, @$tokens];
+    ($IN, $file, $line) = ($input, $path, 0);
+    @$tokens = ();
     return;
 }
 
@@ -229,28 +279,28 @@ my $hostblockRE
   . "|$ipv6|$ipv6_cidr|$ipv6_wildmat)";
 my %type_regex = (
     'boolean' => '^(?:[tT][rR][uU][eE]|[fF][aA][lL][sS][eE]'
-      . '|[oO][nN]|[oO][fF][fF]|[yY][eE][sS]|[nN][oO])$',
-    'floating-point number'             => '^\d+\.\d+$',    # no exponents
+      . '|[oO][nN]|[oO][fF][fF]|[yY][eE][sS]|[nN][oO])\z',
+    'floating-point number'             => '^\d+\.\d+\z',    # no exponents
     'floating-point number (0.0-100.0)' =>
-      '^(?:100\.0+|\d{1,2}\.\d+)$',                         # no exponents
-    'hostname'                     => '^' . $hostnameRE . '$',
-    'IPv4 address / "any / "none"' => '^(?:' . $ipv4 . '|any|none)$',
-    'IPv6 address / "any / "none"' => '^(?:' . $ipv6 . '|any|none)$',
+      '^(?:100\.0+|\d{1,2}\.\d+)\z',                         # no exponents
+    'hostname'                     => '^' . $hostnameRE . '\z',
+    'IPv4 address / "any / "none"' => '^(?:' . $ipv4 . '|any|none)\z',
+    'IPv6 address / "any / "none"' => '^(?:' . $ipv6 . '|any|none)\z',
     'list of hostnames'            => '^'
       . $hostnameRE
       . '(?:\s*,\s*'
-      . $hostnameRE . ')*$',
+      . $hostnameRE . ')*\z',
     'list of hostnames or netblocks' => '^'
       . $hostblockRE
       . '(?:\s*,\s*!?'
-      . $hostblockRE . ')*$',
-    'minsize[,maxsize] definition' => '^\d+(?:,\d*)?$',
+      . $hostblockRE . ')*\z',
+    'minsize[,maxsize] definition' => '^\d+(?:,\d*)?\z',
     'mintime[,maxtime] definition' =>
-      '^(?:\d+[Mdhms])+(?:,(?:\d+[Mdhms])*)?$',
-    'number'                           => '^\d+$',
-    'number / "unlimited" / "none"'    => '^(?:\d+|unlimited|none)$',
+      '^(?:\d+[Mdhms])+(?:,(?:\d+[Mdhms])*)?\z',
+    'number'                           => '^\d+\z',
+    'number / "unlimited" / "none"'    => '^(?:\d+|unlimited|none)\z',
     'path'                             => '.*',                       # useful?
-    'set of access permission letters' => '^[RPIANL]+$',
+    'set of access permission letters' => '^[RPIANL]+\z',
     'string'                           => '.*',    # not checked
 );
 
@@ -258,8 +308,9 @@ my %type_regex = (
 ##  Must be given a reference to a hash containing valid groups and option
 ##  names / types.
 sub parse_config {
-    my ($options) = @_;
+    my ($options, $syntax) = @_;
 
+    my @tokens;
     my @groups;    # our stack of nested groups
     my %return;    # flat hash of groups returned to caller
                    # for further examination
@@ -273,11 +324,11 @@ sub parse_config {
 
     my @parents;
     while (1) {
-        my $word = get_config_word();
+        my $word = get_config_word($syntax, \@tokens);
         if (!defined $word) {
             last if !@parents;
             close($IN);
-            ($IN, $file, $line, @stack) = @{ pop @parents };
+            ($IN, $file, $line, @tokens) = @{ pop @parents };
             next;
         }
         if (defined $options->{$word}) {
@@ -296,7 +347,7 @@ sub parse_config {
             push @groups, $group;
             $group = { 'type' => $word, 'line' => $line };
 
-            $name = get_config_word();
+            $name = get_config_word($syntax, \@tokens);
             if ($name =~ /^\{/) {
                 eprint "$file:$line: $word must have a name\n";
                 $curly = $name;
@@ -306,7 +357,7 @@ sub parse_config {
             }
             $group->{'name'} = $name;
 
-            $curly = $curly || get_config_word();
+            $curly = $curly || get_config_word($syntax, \@tokens);
             if ($curly =~ s/^\{//) {
                 next if length $curly == 0;
                 eprint "$file:$line: whitespace required "
@@ -331,12 +382,12 @@ sub parse_config {
 
         if (defined $options->{'<include>'}{$word}) {
             $parse_error = 0;
-            my $name = get_config_word();
+            my $name = get_config_word($syntax, \@tokens);
             if ($options->{'<include>'}{$word} eq 'read') {
                 if ($group->{type} eq '<global scope>'
                     || $group->{type} eq 'group')
                 {
-                    include_readers_file($name, \@parents);
+                    include_readers_file($name, \@parents, \@tokens);
                 } else {
                     eprint
                       "$file:$line: cannot include a file in $group->{type}\n";
@@ -364,7 +415,11 @@ sub parse_config {
           );
         if ($type) {
             $parse_error = 0;
-            my $value = get_config_word();
+            my $value = get_config_word($syntax, \@tokens);
+            if ($syntax && !defined $value) {
+                eprint "$file:$line: missing value for $word\n";
+                last;
+            }
             $group->{$word} = $value;
             if ($type eq 'max_rate') {
                 eprint "$file:$line: max_rate must be a nonnegative integer\n"
@@ -716,7 +771,10 @@ sub innfeed_conf {
             '<include>' => {
                 '$INCLUDE' => 'ignore',
             },
-        }
+        },
+        # The innfeed lexer treats backslash plus the next byte as a unit,
+        # and drops a backslash followed by a newline.
+        { 'quoted' => qr/\G ((?:[^"\\]|\\.)*) (\\\z|"|\z) /x },
     );
     # check some numeric values
     foreach my $group (keys %groups) {
@@ -1135,7 +1193,16 @@ sub storage_conf {
                 'filtered'   => 'boolean',
                 'path'       => 'string',    # uwildmat_poison
             },
-        }
+        },
+        {
+            # The storage parser skips a quote preceded by a backslash.
+            'quoted' => qr/\G ((?:[^"]|(?<=\\)")*) ((?<!\\)"|\z) /x,
+            # A quote inside an unquoted word does not start a string.
+            'word' => qr/\G \s* ([^#"\s][^#\s]*) /x,
+            # lib/conffile.c reads into a BIG_BUFFER (8192 bytes) buffer,
+            # which also holds both quotes and a newline.
+            'buffer' => 8192,
+        },
     );
     # allowed method names include: cnfs timecaf timehash tradspool trash
     foreach my $method (keys %groups) {
