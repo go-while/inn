@@ -1092,118 +1092,83 @@ get_active(char *host, int hostid, int *len, struct grp *grp, int *errs)
 }
 
 /*
- * bad_grpname - test if the string is a valid group name
- *
- * Newsgroup names must consist of only alphanumeric chars and
- * characters from the following regular expression:
- *
- *    [.+-_]
- *
- * One cannot have two '.'s in a row or end in a '.' character.
- *
- * If we are checking for all numeric components, (see num_chk) then
- * a component cannot be all numeric.  I.e,. there must be a non-numeric
- * character in the name, there must be a non-numeric character between
- * the start and the first '.', there must be a non-numeric character
- * between two '.'s and there must be a non-numeric character between
- * the last '.' and the end.
- *
- * given:
- *    name      newsgroup name to check
- *    num_chk   true => all numeric newsgroups components are invalid
- *              false => do not check for numeric newsgroups
- *
- * returns:
- *    0    group is ok
- *    1    group is bad
+ * Length of a valid non-ASCII UTF-8 character, or zero on error.
+ * The second-byte bounds reject overlong forms, surrogates, and values
+ * greater than U+10FFFF.  A NUL ends the input, even in a partial character.
+ */
+static int
+group_utf8_length(const unsigned char *p)
+{
+    int i, length;
+    unsigned char second = 0x80;
+    unsigned char last = 0xbf;
+
+    if (p[0] >= 0xc2 && p[0] <= 0xdf) {
+        length = 2;
+    } else if (p[0] >= 0xe0 && p[0] <= 0xef) {
+        length = 3;
+        if (p[0] == 0xe0)
+            second = 0xa0;
+        else if (p[0] == 0xed)
+            last = 0x9f;
+    } else if (p[0] >= 0xf0 && p[0] <= 0xf4) {
+        length = 4;
+        if (p[0] == 0xf0)
+            second = 0x90;
+        else if (p[0] == 0xf4)
+            last = 0x8f;
+    } else {
+        return 0;
+    }
+
+    if (p[1] < second || p[1] > last)
+        return 0;
+    for (i = 2; i < length; i++)
+        if ((p[i] & 0xc0) != 0x80)
+            return 0;
+    return length;
+}
+
+/*
+ * Accept nonempty dot-separated components made of ASCII letters and
+ * digits, '+', '-' and '_', or valid non-ASCII UTF-8 characters.  Only
+ * ASCII digits count toward an all-numeric component.
  */
 static int
 bad_grpname(char *name, int num_chk)
 {
-    char *p;
-    int non_num; /* true => found a non-numeric, non-. character */
-    int level;   /* group levels (.'s) */
+    const unsigned char *p = (const unsigned char *) name;
+    bool non_num = false;
+    int level = 0;
 
-    /* firewall */
-    if (name == NULL) {
+    if (p == NULL || *p == '\0' || *p == '.')
         return 1;
-    }
 
-    /* set non_num as needed */
-    if (isalpha((unsigned char) name[0]) || name[0] == '+' || name[0] == '-'
-        || name[0] == '_') {
-        non_num = true;
-    } else if (isdigit((unsigned char) name[0])) {
-        non_num = false;
-    } else {
-        return 1;
-    }
+    while (*p != '\0') {
+        if (*p >= 0x80) {
+            int length = group_utf8_length(p);
 
-    /* scan each char */
-    level = 0;
-    for (p = name + 1; *p; ++p) {
-        /* alpha chars are ok */
-        if (isalpha((unsigned char) *p)) {
-            non_num = true;
-            continue;
-        }
-
-        /* numeric chars are ok */
-        if (isdigit((unsigned char) *p)) {
-            continue;
-        }
-
-        /* +, - and _ are ok */
-        if (*p == '+' || *p == '-' || *p == '_') {
-            non_num = true;
-            continue;
-        }
-
-        /* check for the '.' case */
-        if (*p == '.') {
-            /*
-             * look for groups that are too deep, if requested by -g
-             */
-            if (g_flag > 0 && ++level > g_flag) {
-                /* we are too deep */
+            if (length == 0)
                 return 1;
-            }
-
-            /*
-             * A '.' is ok as long as the next character is alphanumeric
-             * or '+', '-', '_'.
-             * This implies that '.' cannot be before a previous '.' and
-             * that it cannot be at the end.
-             *
-             * If we are checking for all numeric components, then
-             * '.' is ok if we saw a non-numeric char before the
-             * last '.', or before the beginning if no previous '.'
-             * has been seen.
-             */
-            if ((!num_chk || non_num)
-                && (isalnum((unsigned char) *(p + 1)) || *(p + 1) == '+'
-                    || *(p + 1) == '-' || *(p + 1) == '_')) {
-                ++p; /* '.' is ok, and so is the next char */
-                if (isdigit(
-                        (unsigned char) *p)) { /* reset non_num as needed */
-                    non_num = false;
-                } else {
-                    non_num = true;
-                }
-                continue;
-            }
+            non_num = true;
+            p += length;
+            continue;
         }
-
-        /* this character must be invalid */
-        return 1;
+        if (*p == '.') {
+            if (p[1] == '\0' || p[1] == '.' || (num_chk && !non_num))
+                return 1;
+            if (g_flag > 0 && ++level > g_flag)
+                return 1;
+            non_num = false;
+        } else if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z')
+                   || *p == '+' || *p == '-' || *p == '_') {
+            non_num = true;
+        } else if (*p < '0' || *p > '9') {
+            return 1;
+        }
+        p++;
     }
-    if (num_chk && !non_num) {
-        /* last component is all numeric */
-        return 1;
-    }
-
-    /* the name must be ok */
-    return 0;
+    return num_chk && !non_num;
 }
 
 /*

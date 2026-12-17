@@ -108,11 +108,11 @@ that host, determined as described above.
 The newsgroup synchronization, by default, involves all newsgroups found
 on both hosts.  One may also synchronize a subset of newsgroups by
 directing B<actsync> to ignore certain newsgroups from both systems.  Only
-newsgroups with valid names will be synchronized.  To be valid, a
-newsgroup name must consist only of alphanumeric characters, C<.>, C<+>,
-C<->, and C<_>.  One may not have two C<.> characters in a row.  The first
-character must be alphanumeric, as must any character following C<.>.
-The name may not end in a C<.> character.
+newsgroups with valid names will be synchronized.  A newsgroup name
+consists of nonempty components separated by C<.>.  A component may
+contain ASCII letters and digits, C<+>, C<->, C<_>, and non-ASCII
+characters encoded in UTF-8.  Names and alias targets are compared
+byte for byte, without case folding or Unicode normalization.
 
 The B<actsyncd> daemon provides a convenient interface to configure and
 run B<actsync>.  If a host is not initially reachable, the daemon will
@@ -226,9 +226,8 @@ names.
 
 =item B<-d> I<hostid>
 
-This flag causes B<actsync> to ignore newsgroups that have all numeric
-path components.  For example, the following newsgroups have numeric path
-components:
+This flag causes B<actsync> to ignore newsgroups with a path component
+consisting entirely of ASCII digits.  For example:
 
     alt.prime.chongo.23209
     391581.times.2.to_the.216193.power.-1
@@ -525,7 +524,7 @@ flag quiets errors from the specified I<hostid>.
 
 If I<size> is greater than 0, then ignore newsgroups with names longer
 than I<size> and ignore newsgroups aliased (by following C<=> chains) to
-names longer than I<size>.  Length checking is performed on both the local
+names longer than I<size>.  Length is measured in bytes on both the local
 and remote hosts.
 
 By default, I<size> is C<0> and thus no length checking is performed.
