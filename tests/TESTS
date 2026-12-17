@@ -34,6 +34,7 @@ innfeed/buffer
 innfeed/buffer-limits
 innfeed/endpoint
 innfeed/hostaddr
+innfeed/options
 innfeed/response
 innfeed/template
 lib/artnumber
