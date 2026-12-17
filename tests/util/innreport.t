@@ -65,7 +65,7 @@ run_innreport() {
     ' "$innreport" -f "$config" -notdaily "$1"
 }
 
-echo 1..26
+echo 1..27
 
 # Generate a session large enough to exercise the walker bitmap instead of
 # storing a thousand group lines in the fixture.
@@ -97,6 +97,30 @@ if diff "$data/news.notice.ok" "$output"; then
     printcount "ok"
 else
     printcount "not ok"
+fi
+
+# Count both connection diagnostics, and keep lookup and lock failures
+# separate even if all of them concern the same peer.
+cat >"$log" <<'EOF'
+Dec  6 03:00:00 news innfeed[42]: feed:1 connect: Network is unreachable
+Dec  6 03:00:01 news innfeed[42]: feed:2 cxnsleep connect: Connection refused
+Dec  6 03:00:02 news innfeed[42]: feed can't resolve hostname peer.example: No addresses
+Dec  6 03:00:03 news innfeed[42]: ME locked cannot setup peer feed
+EOF
+if run_innreport "$log" >"$output" 2>&1 && awk '
+    /^Outgoing feed connection failures / { section = "connect" }
+    /^Outgoing feed hostname lookup failures / { section = "lookup" }
+    /^Outgoing feed backlog lock failures / { section = "lock" }
+    $1 == "feed" { failures[section] = $2 }
+    END {
+        exit !(failures["connect"] == 2 && failures["lookup"] == 1 &&
+               failures["lock"] == 1)
+    }
+' "$output"; then
+    printcount "ok" "- innfeed failures by peer"
+else
+    printcount "not ok" "- innfeed failures by peer"
+    cat "$output"
 fi
 
 # A log can start in the middle of a reader session.  Its TLS negotiation

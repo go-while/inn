@@ -209,7 +209,10 @@ our %innd_too_many_connects_per_minute;
 our %inn_duplicate;
 our %innfeed_accepted;
 our %innfeed_accepted_size;
+our %innfeed_backlog_lock_failures;
 our %innfeed_connect;
+our %innfeed_connect_failures;
+our %innfeed_lookup_failures;
 our %innfeed_missing;
 our %innfeed_offered;
 our %innfeed_refused;
@@ -1071,6 +1074,29 @@ sub collect($$$$$$;$) {
             $innfeed_connect{$server}++;
             return 1;
         }
+        # Socket connection errors, including the older "connect : " format.
+        if ($left =~ /^(\S+):\d+ (?:cxnsleep )?connect *: .+/) {
+            my $server = $1;
+            $server = lc $server unless $CASE_SENSITIVE;
+            $innfeed_connect_failures{$server}++;
+            return 1;
+        }
+        # Hostname lookup errors use the peer name, which can differ from
+        # the hostname being resolved.
+        if ($left =~ /^(\S+) can't resolve hostname \S+: .+/) {
+            my $server = $1;
+            $server = lc $server unless $CASE_SENSITIVE;
+            $innfeed_lookup_failures{$server}++;
+            return 1;
+        }
+        # A failed peer setup can also log lock errors with the file path.
+        # Count the peer warning once per attempt, including retries.
+        if ($left =~ /^ME locked cannot setup peer (\S+)$/) {
+            my $server = $1;
+            $server = lc $server unless $CASE_SENSITIVE;
+            $innfeed_backlog_lock_failures{$server}++;
+            return 1;
+        }
         # closed periodic
         return 1 if $left =~ m/\S+:\d+ closed periodic$/o;
         # periodic close
@@ -1207,8 +1233,6 @@ sub collect($$$$$$;$) {
         return 1 if $left =~ m/connect : No route to host/o;
         # connection vanishing
         return 1 if $left =~ m/connection vanishing/o;
-        # can't resolve hostname
-        return 1 if $left =~ m/can\'t resolve hostname/o;
         # new hand-prepared backlog file
         return 1 if $left =~ m/new hand-prepared backlog file/o;
         # flush re-connect failed
@@ -1252,7 +1276,6 @@ sub collect($$$$$$;$) {
             return 1 if $left =~ m/ ioerr fclose/o;
             return 1 if $left =~ m/ lock failed for host/o;
             return 1 if $left =~ m/ lock file pid-write/o;
-            return 1 if $left =~ m/ locked cannot setup peer/o;
             return 1 if $left =~ m/ received shutdown signal/o;
             # unconfigured peer
             return 1 if $left =~ m/ unconfigured peer/o;
