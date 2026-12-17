@@ -25,6 +25,18 @@ overview database during that period, which depending on what the server
 is doing may cause the server to stall until B<tdx-util> completes its
 operation.
 
+Tradindexed uses byte-range locks on F<group.index> in I<pathoverview>
+(or the directory selected by B<-p>).  A lock starting at byte zero
+covers the header and is used when adding or removing group entries
+and when auditing the header.  Each group entry has its own lock range.
+A B<-R> rebuild holds the selected group's write lock while it reads
+articles and builds the replacement overview.  It releases the lock
+when it updates the group index entry.  An overview writer for the same
+group can wait for that lock.
+
+On Linux, run C<lslocks -o PID,MODE,START,END,PATH> with sufficient
+privileges to see the holder and byte range of each lock on the file.
+
 The dump operations are B<-i>, which dumps the master index for the
 overview database, B<-g>, which dumps the index for an individual group,
 and B<-o> and B<-O>, which dump the overview information for a particular
