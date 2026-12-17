@@ -225,6 +225,7 @@ If you have general "how do I do this" questions or problems configuring
 your server that you don't believe are due to a bug in INN, you should
 post them to news.software.nntp.  A lot of experienced INN users,
 including several of the INN maintainers, read that newsgroup regularly.
+You can also join the C<#inn> channel on the Libera.Chat IRC network.
 Please don't send general questions to the above addresses; those
 addresses are specifically for INN, and the INN maintainers usually won't
 have time to answer general questions.
