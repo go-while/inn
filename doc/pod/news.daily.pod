@@ -87,13 +87,29 @@ the above option list for B<news.daily>.
 
 It may be run more often, but such invocations should at least use the
 B<norotate> keyword (or perhaps the B<notdaily> keyword) to prevent the log
-files from being processed and rotated too fast.  The shlock(8) program is
-used to prevent simultaneous executions.
+files from being processed and rotated too fast.
 
 The program specified by the given path I</path/to/a/program> is executed
 just before any expiration is done.  A typical use is to specify an alternate
 expiration program and use the B<noexpire> keyword.  Multiple programs may be
 specified; they will be invoked in order.
+
+=head2 Lock file
+
+B<news.daily> uses shlock(8) to prevent overlapping runs during the main
+maintenance phase.  The F<LOCK.news.daily> file in I<pathrun> (set in
+F<inn.conf>) contains the process ID of the run that acquired the lock.
+If a run reports C<Locked by>, read this file and use C<ps -p PID> with
+the recorded process ID to check whether that B<news.daily> process is
+still running.  A process ID can be reused, so check the command name as
+well.
+
+The initial status report runs before the lock is acquired.  During a
+normal run, B<news.daily> releases the lock after B<expire>.  With
+I<groupbaseexpiry> enabled, B<expireover> and the low water mark update
+run before the lock is released.  With class-based expiration, those
+steps run afterwards.  The separate renumbering step also runs after
+the lock is released.
 
 =head1 KEYWORDS
 
