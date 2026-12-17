@@ -322,6 +322,15 @@ used by C News and earlier news systems.  This method does not have
 self-expire functionality.  Cancelled articles are removed immediately.
 EXPENSIVESTAT is true for this method.
 
+Storage tokens for C<tradspool> articles contain a numeric newsgroup ID.
+The F<tradspool.map> file in I<pathspool> maps those IDs to newsgroup
+directories.  When backing up the article spool and the history and
+overview databases, include the corresponding F<tradspool.map> in the
+same backup.  Restore the map from that backup before starting INN.
+Recreating the map from F<active> can assign different IDs, so existing
+tokens may fail to locate articles or resolve to articles in another
+newsgroup.
+
 Advantages: It is widely used and well-understood; it can read article
 spools written by older versions of INN and it is compatible with all
 third-party INN add-ons.  This storage mechanism provides easy and direct
