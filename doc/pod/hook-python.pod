@@ -38,6 +38,13 @@ a demonstration of how to get all this working.
 
 =head2 Introduction
 
+When porting an B<innd> article filter from Perl, define a
+C<filter_art(self, art)> method and read article fields from the
+C<art> dictionary in place of the Perl C<%hdr> hash.  Return an empty
+string or C<None> to accept the article.  To reject an article in
+Python 3, return a non-empty C<str> giving the reason.  INN encodes
+this string as UTF-8.
+
 You need to create a F<filter_innd.py> module in INN's filter directory
 (see the I<pathfilter> setting in F<inn.conf>).  A heavily-commented sample
 is provided; you can use it as a template for your own filter.  There is
