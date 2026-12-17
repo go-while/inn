@@ -295,8 +295,11 @@ one or more command line options.  Type:
 
     ./configure --help
 
-for a full list of supported options.  Some of the most commonly used
-options are:
+for a list of configuration options.  INN installs programs under their
+standard names even when the Autoconf options B<--program-prefix>,
+B<--program-suffix>, or B<--program-transform-name> are supplied.
+
+Some of the most commonly used options are:
 
 =over 4
 
