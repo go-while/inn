@@ -44,12 +44,15 @@ may be used are:
 =item C<->
 
 This line matches if the current state is the same as the label on this
-line, or if the current state is C<run>, the initial state.  This is
-also the default state if this field is empty.
+line or if B<innwatch> is in its running state.  An empty second field
+has the same effect as C<->.
 
 =item C<+>
 
-This line matches if the current state is C<run>.
+This line matches if B<innwatch> is in its running state.  This is the
+initial state and is also reached after a successful C<go> command.
+B<innwatch> represents it internally with an empty label.  A literal
+C<run> or C<go> in the second field matches only a state with that label.
 
 =item C<*>
 
@@ -99,10 +102,10 @@ Causes B<innwatch> to throttle the server if this line succeeds.  It also
 sets the state to the value of the line's label.  If the line fails,
 and the state was previously equal to the label on this line (that is,
 this line had previously succeeded), then a C<ctlinnd go> command will
-be sent to the server, and B<innwatch> will return to the C<run> state.
+be sent to the server, and B<innwatch> will return to its running state.
 The C<ctlinnd throttle> command is only performed if the current state
-is C<run> or a state other than the label of this line, regardless of
-whether the command succeeds.
+is the running state or a state other than the label of this line,
+regardless of whether the command succeeds.
 
 =item C<pause>
 
@@ -121,7 +124,7 @@ Sends a C<ctlinnd flush> command to the server.
 =item C<go>
 
 Causes B<innwatch> to send a C<ctlinnd go> command to the server and
-to set the state to C<run>.
+to return to its running state on success.
 
 =item C<exit>
 
@@ -170,11 +173,11 @@ from the last up.
     : hiload : + load : loadavg : gt : 8 : throttle : loadav
     / load / + / loadavg / gt / 6 / pause / loadav
 
-The final line causes the server to be paused if B<innwatch> is in the
-C<run> state and the load average rises above six.  The state is
+The final line causes the server to be paused if B<innwatch> is in its
+running state and the load average rises above six.  The state is
 set to C<load> when this happens.  The previous line causes the server
-to be throttled when B<innwatch> is in the C<run> or C<load> state,
-and the load average rises above eight.  The state is set to C<hiload>
+to be throttled when B<innwatch> is in its running state or the C<load>
+state and the load average rises above eight.  The state is set to C<hiload>
 when this happens.  Note that B<innwatch> can switch the server from
 C<pause> to C<throttle> if the load average rises from below six to
 between six and seven, and then to above eight.  The first line causes
@@ -187,10 +190,6 @@ practical circumstances, a pipe of B<uptime> into AWK is more likely
 to be useful.
 
 =head1 BUGS
-
-The C<run> state is not actually identified by the label with that
-three letter name, and using it will not work as expected (C<go> is
-the wanted state in that case).
 
 Using an I<unusual> character for the delimiter such as C<(>, C<*>,
 C<&>, C<`>, C<'>, and the like, is likely to lead to obscure and hard
