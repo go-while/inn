@@ -295,6 +295,21 @@ documented above under C<timecaf>).  This method does not have self-expire
 functionality.  Cancelled articles are removed immediately.  EXPENSIVESTAT
 is true for this method.
 
+For example, an article in storage class 42 (hexadecimal C<2a>) with
+arrival time C<0x6553f100> and sequence number C<0003> in hexadecimal
+has this path:
+
+    <patharticles>/time-2a/53/f1/0003-6500
+
+To see the expected path for a token from history, pass the token to
+C<sm -c>.  For the article above, the command would be:
+
+    sm -c '@022A6553F100000300000000000000000000@'
+
+The C<file=> field gives the path using I<patharticles> from
+F<inn.conf>.  The command decodes the token without checking whether
+the article file exists.
+
 Advantages: Heavy traffic groups do not cause bottlenecks, and a fine control
 of article retention time is still possible.
 
@@ -415,6 +430,6 @@ into POD by Julien Élie.
 =head1 SEE ALSO
 
 cycbuff.conf(5), expire.ctl(5), expireover(8), inn.conf(5), innd(8),
-libinn_uwildmat(3), scanspool(8).
+libinn_uwildmat(3), scanspool(8), sm(8).
 
 =cut
