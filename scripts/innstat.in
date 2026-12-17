@@ -46,6 +46,14 @@ ${INNDF} ${DISKUSAGE} | ${SORT} -u
     ${INNDF} -no
 }
 
+##  Show CNFS buffer usage when configured.
+if [ -x "${NEWSBIN}/cnfsstat" ]; then
+    CNFS_USAGE=$("${NEWSBIN}/cnfsstat" -b) || :
+    if [ -n "${CNFS_USAGE}" ]; then
+        printf '\nCNFS buffer usage:\n%s\n' "${CNFS_USAGE}"
+    fi
+fi
+
 ##  Show size of batch files.
 echo ''
 echo 'Batch file sizes (in Kbytes):'

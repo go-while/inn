@@ -9,6 +9,8 @@ cnfsstat - Show usage of CNFS buffers
 B<cnfsstat> [B<-ahpPsv>] [B<-c> I<class>] [B<-i> I<seconds>]
 [B<-l> [I<seconds>]] [B<-m> I<buffer>]
 
+B<cnfsstat> B<-b>
+
 =head1 DESCRIPTION
 
 B<cnfsstat> reads I<pathetc>/cycbuff.conf and I<pathetc>/storage.conf
@@ -26,6 +28,15 @@ written to syslog(3).
 Besides its usual output, B<cnfsstat> prints the age of the oldest article
 in the cycbuff.  You may also want to use the B<-v> flag to see extended
 consistency checks.
+
+=item B<-b>
+
+Print one line for each buffer configured by the CNFS rules in
+F<storage.conf>.  Each line shows the buffer size, write position,
+cycle count, and last header update, or indicates that the buffer has
+yet to be initialized.  A buffer which cannot be reported gets a line
+saying why, and the remaining buffers are still printed.  If there are no
+CNFS rules, print nothing.  Use this option on its own.
 
 =item B<-c> I<class>
 
@@ -82,7 +93,7 @@ to POD by Julien Élie.
 
 =head1 SEE ALSO
 
-cycbuff.conf(5), hissqlite(5), history(5), inn.conf(5), rc.news(8),
+cycbuff.conf(5), hissqlite(5), history(5), inn.conf(5), innstat(8), rc.news(8),
 storage.conf(5).
 
 =cut

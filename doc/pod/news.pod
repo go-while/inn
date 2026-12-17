@@ -187,6 +187,11 @@ expiry state, not history files).  Thanks to Kevin Bowling for this feature.
 
 =item *
 
+B<innstat> now includes a compact usage report for configured CNFS
+buffers.  The same report is available directly with B<cnfsstat -b>.
+
+=item *
+
 The I<walmode> parameter in F<ovsqlite.conf> is now enabled by default for the
 ovsqlite overview method.
 

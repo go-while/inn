@@ -34,11 +34,13 @@ $0 =~ s!.*/!!;
 
 my $usage = "Usage:
   $0 [-ahpPsv] [-c class] [-i seconds] [-l [seconds]] [-m buffer]
+  $0 -b
 
   Summary tool for CNFS
 
 Options:
   -a           print the age of the oldest article in the cycbuff
+  -b           print a one-line summary per configured buffer
   -c class     print out status of CNFS buffers in that class
   -h           this information
   -i seconds   initial sleep of that many seconds at startup
@@ -64,13 +66,20 @@ my @buffers;
 
 my ($oclass, $obuffer);
 my %opt = (c => \$oclass, m => \$obuffer);
+my $single_arg = @ARGV == 1;
 Getopt::Long::config('no_ignore_case');
 GetOptions(
-    \%opt, "-a", "-c=s", "-h", "-i=i", "-l:i",
+    \%opt, "-a", "-b", "-c=s", "-h", "-i=i", "-l:i",
     "-m=s", "-p", "-P", "-s", "-v",
 ) || die $usage;
 
 help() if defined($opt{'h'});
+
+if ($opt{'b'}) {
+    die "The -b option must be used alone.\n" . $usage unless $single_arg;
+    print_brief();
+    exit(0);
+}
 
 my $use_syslog = 0;
 if ($opt{'s'}) {
@@ -360,7 +369,8 @@ sub read_storageconf {
             "SIZE"       => "0,0",
         );
 
-        if (/method\s+cnfs\s+\{/) {
+        # Ignore declarations in comments, but allow a preceding closing brace.
+        if (/^[^#]*\bmethod\s+cnfs\s+\{/) {
             while (<$STOR>) {
                 ++$line;
                 next if /^\s*#/;
@@ -374,6 +384,9 @@ sub read_storageconf {
                   . "Missing 'class' or 'options'\n";
                 return 0;
             }
+
+            # The storage manager ignores quotes around a value.
+            $key{'OPTIONS'} =~ s/^"(.*)"$/$1/ if $opt{'b'};
 
             $key{'SIZE'} .= ",0" unless $key{'SIZE'} =~ /,/;
             $key{'SIZE'} =~ s/,/:/;
@@ -395,8 +408,36 @@ sub read_storageconf {
     return 1;
 }
 
+sub print_brief {
+    die "Invalid $storageconf file.\n" unless read_storageconf();
+    return unless @storsort;
+    die "Invalid $conffile file.\n" unless read_cycbuffconf();
+
+    my %seen;
+    foreach my $class (@storsort) {
+        my $members = defined $class{$class} ? $class{$class} : '';
+        my @buffers = split(/,/, $members);
+        if (!@buffers) {
+            print " Class $class: no buffers\n";
+            next;
+        }
+
+        foreach my $buffer (@buffers) {
+            next if $seen{$buffer}++;
+            if (!defined $buff{$buffer}) {
+                print " Buffer $buffer: no buffer definition\n";
+                next;
+            }
+            unless (eval { print_cycbuff_head($buff{$buffer}, $buffer); 1 }) {
+                print " Buffer $buffer: $@";
+            }
+        }
+    }
+    return;
+}
+
 sub print_cycbuff_head {
-    my ($buffpath) = @_;
+    my ($buffpath, $brief_name) = @_;
     my ($name, $len, $free, $update, $cyclenum, $oldart)
       = get_cycbuff_info($buffpath);
 
@@ -419,10 +460,28 @@ sub print_cycbuff_head {
     }
 
     $name =~ s/\0//g;
+    if (defined $brief_name) {
+        if ($cyclenum < 0) {
+            print " Buffer $brief_name: not initialized\n";
+            return;
+        }
+        if ($name ne $brief_name) {
+            print " Buffer $brief_name: header names buffer $name\n";
+            return;
+        }
+    }
+
     print " Buffer $name, size: ", human_readable($len, 4);
     print ", position: ", human_readable($free, 4);
-    printf "  %.2f cycles\n",
+    printf "  %.2f cycles",
       $cyclenum + Math::BigFloat->new($free) / Math::BigFloat->new($len);
+
+    if (defined $brief_name) {
+        my ($when) = make_time($update);
+        print ", updated: $when\n";
+        return;
+    }
+    print "\n";
 
     # The CNFS buffer may not have been initialized yet or received an article.
     # Take it into account because $oldart may be undefined.
@@ -570,6 +629,14 @@ sub check_read_return {
     return $result;
 }
 
+# The brief report goes on with the next buffer after an error.
+sub cycbuff_error {
+    my ($message) = @_;
+    die $message if $opt{'b'};
+    print STDERR $message;
+    exit(1);
+}
+
 sub get_cycbuff_info {
     my ($buffpath) = @_;
     my $oldart;
@@ -584,15 +651,21 @@ sub get_cycbuff_info {
     my ($BUFF, $buff);
 
     if (!open $BUFF, '<', $buffpath) {
-        print STDERR "Cannot open Cycbuff $buffpath ...\n";
-        exit(1);
+        cycbuff_error("Cannot open Cycbuff $buffpath ...\n");
     }
 
     $buff = "";
-    if (!read $BUFF, $buff, $headerlength) {
-        print STDERR
-          "Cannot read $headerlength bytes from file $buffpath...\n";
-        exit(1);
+    my $count = read $BUFF, $buff, $headerlength;
+    if (!$count || ($opt{'b'} && $count < $headerlength)) {
+        cycbuff_error(
+            "Cannot read $headerlength bytes from file $buffpath...\n",
+        );
+    }
+
+    # A new buffer holds only zeros; there is nothing to decode yet.
+    if ($opt{'b'} && $buff =~ /^\0+\z/) {
+        close $BUFF;
+        return ('', 0, 0, 0, -1);
     }
 
     my (
@@ -600,9 +673,8 @@ sub get_cycbuff_info {
         $metaname_unused, $orderinmeta_unused, $currentbuff_unused, $blksza,
     ) = unpack("a8 a16 a64 a16 a16 a16 a16 a16 a16 a8 a16", $buff);
 
-    if (!$magic) {
-        print STDERR "Error while unpacking header ...\n";
-        exit(1);
+    if (!$magic || ($opt{'b'} && $magic !~ /^(?:Cycbuff|CBuf[134])\0*\z/)) {
+        cycbuff_error("Error while unpacking header ...\n");
     }
 
     my $len = bhex($lena);

@@ -35,6 +35,10 @@ the overview buffer usage, if using the buffindexed overview;
 
 =item *
 
+the CNFS buffer usage, as returned by C<cnfsstat -b> when available;
+
+=item *
+
 the size of all batch files in I<pathoutgoing>;
 
 =item *
@@ -59,6 +63,6 @@ Written by Landon Curt Noll <chongo@toad.com> and Rich $alz
 
 =head1 SEE ALSO
 
-inndf(8), news.daily(8), newslog(5).
+cnfsstat(8), inndf(8), news.daily(8), newslog(5).
 
 =cut
