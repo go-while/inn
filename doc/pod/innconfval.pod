@@ -122,6 +122,23 @@ Print INN's version and exit.  This is equivalent to C<innconfval version>.
 
 =back
 
+=head1 EXAMPLE
+
+A Python maintenance script can read an INN directory from F<inn.conf> by
+requesting one parameter at a time.  For example, to read I<pathdb>:
+
+    import os
+    import subprocess
+
+    value = subprocess.check_output(["innconfval", "pathdb"])
+    if value.endswith(b"\n"):
+        value = value[:-1]
+    pathdb = os.fsdecode(value)
+
+Use the full installed path to B<innconfval> if it is outside C<PATH>.
+C<check_output> raises an exception if the command fails.  Removing only the
+final newline preserves spaces in the directory name.
+
 =head1 HISTORY
 
 Written by Rich $alz <rsalz@uunet.uu.net> for InterNetNews.
