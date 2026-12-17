@@ -384,6 +384,15 @@ L</Upgrading to 2.7.5>.
 
 =item *
 
+B<innd> now uses elapsed time for channel inactivity, feed retries
+and the I<wipcheck> and I<wipexpire> intervals for incoming articles.
+B<innfeed> uses it for queued timers, deferred article retries, peer
+address lookups and backlog rotation.  On systems with a monotonic
+clock, adjusting the system clock no longer shortens or extends these
+waits.
+
+=item *
+
 B<innfeed> now keeps track of the allocation underlying a peer's resolved
 addresses.  Removing IPv4 addresses after a successful IPv6 connection could
 previously cause an address refresh or peer removal to free an interior
