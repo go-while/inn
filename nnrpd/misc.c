@@ -5,11 +5,9 @@
 #include "portable/system.h"
 
 #include "inn/innconf.h"
+#include "inn/ov.h"
 #include "nnrpd.h"
 #include "tls.h"
-
-/* Outside the ifdef so that make depend works even ifndef HAVE_OPENSSL. */
-#include "inn/ov.h"
 
 
 /*
@@ -625,15 +623,15 @@ CMDstarttls(int ac UNUSED, char *av[] UNUSED)
 
 #    if defined(HAVE_SASL)
     /* Tell SASL about the negotiated layer. */
-    result = sasl_setprop(sasl_conn, SASL_SSF_EXTERNAL,
-                          (sasl_ssf_t *) &tls_cipher_usebits);
-    if (result != SASL_OK) {
-        syslog(L_NOTICE, "sasl_setprop() failed: CMDstarttls()");
-    }
+    if (sasl_conn != NULL) {
+        result = sasl_setprop(sasl_conn, SASL_SSF_EXTERNAL,
+                              (sasl_ssf_t *) &tls_cipher_usebits);
+        if (result != SASL_OK)
+            syslog(L_NOTICE, "sasl_setprop() failed: CMDstarttls()");
 
-    result = sasl_setprop(sasl_conn, SASL_AUTH_EXTERNAL, tls_peer_CN);
-    if (result != SASL_OK) {
-        syslog(L_NOTICE, "sasl_setprop() failed: CMDstarttls()");
+        result = sasl_setprop(sasl_conn, SASL_AUTH_EXTERNAL, tls_peer_CN);
+        if (result != SASL_OK)
+            syslog(L_NOTICE, "sasl_setprop() failed: CMDstarttls()");
     }
 #    endif /* HAVE_SASL */
 

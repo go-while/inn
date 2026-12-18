@@ -170,6 +170,7 @@ static const struct config config_table[] = {
     {K(checkincludedtext),          BOOL(false)       },
     {K(clienttimeout),              UNUMBER(1800)     },
     {K(complaints),                 STRING(NULL)      },
+    {K(disablecapabilities),        LIST(NULL)        },
     {K(initialtimeout),             UNUMBER(10)       },
     {K(keyartlimit),                UNUMBER(100000)   },
     {K(keylimit),                   UNUMBER(512)      },
@@ -458,6 +459,17 @@ innconf_validate(struct config_group *group)
     unsigned int i;
     char *fqdn;
 
+    for (i = 0; i < innconf->disablecapabilities->count; i++) {
+        const char *capability = innconf->disablecapabilities->strings[i];
+        if (strcasecmp(capability, "COMPRESS") != 0
+            && strcasecmp(capability, "SASL") != 0
+            && strcasecmp(capability, "STARTTLS") != 0) {
+            config_error_param(group, "disablecapabilities",
+                               "unknown capability %s", capability);
+            okay = false;
+        }
+    }
+
     /* Checks to ensure valid Message-IDs will be generated. */
     fqdn = inn_getfqdn(innconf->domain);
     if (fqdn == NULL) {
@@ -643,8 +655,10 @@ innconf_read(const char *path)
         return false;
 
     innconf = innconf_parse(group);
-    if (!innconf_validate(group))
+    if (!innconf_validate(group)) {
+        config_free(group);
         return false;
+    }
     config_free(group);
     innconf_set_defaults();
 
@@ -688,8 +702,10 @@ innconf_check(const char *path)
         return false;
 
     innconf = innconf_parse(group);
-    if (!innconf_validate(group))
+    if (!innconf_validate(group)) {
+        config_free(group);
         return false;
+    }
 
     /* Now, do the work that innconf_read doesn't do.  Get a list of
        parameters defined in innconf and then walk our list of valid
@@ -706,6 +722,7 @@ innconf_check(const char *path)
             okay = false;
         }
     }
+    vector_free(params);
 
     /* Check and warn about a few other parameters. */
     if (innconf->peertimeout < 3 * 60)

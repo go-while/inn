@@ -18,7 +18,9 @@
 #if HAVE_GETSPNAM
 #    include <shadow.h>
 #endif
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 
 /* Needed on AIX 4.1 to get fd_set and friends. */
 #if HAVE_SYS_SELECT_H
@@ -134,6 +136,8 @@ bool PerlLoaded = false;
 bool PY_use_dynamic = false;
 #endif
 
+static bool disable_compress, disable_sasl, disable_starttls;
+
 static char CMDfetchhelp[] = "[message-ID|number]";
 
 
@@ -205,6 +209,8 @@ ExitWithStats(int x, bool readconf)
     double usertime;
     double systime;
 
+    /* A failed write during shutdown must not reenter ExitWithStats. */
+    xsignal(SIGPIPE, SIG_IGN);
     line_free(&NNTPline);
     fflush(stdout);
     STATfinish = TMRnow_double();
@@ -235,13 +241,13 @@ ExitWithStats(int x, bool readconf)
         }
     }
     if (ARTget)
-        syslog(L_NOTICE, "%s artstats get %ld time %ld size %ld", Client.host,
-               ARTget, ARTgettime, ARTgetsize);
+        syslog(L_NOTICE, "%s artstats get %llu time %ld size %llu",
+               Client.host, ARTget, ARTgettime, ARTgetsize);
     if (!readconf && PERMaccessconf && PERMaccessconf->nnrpdoverstats
         && OVERcount)
         syslog(L_NOTICE,
-               "%s overstats count %ld hit %ld miss %ld time %ld size %ld dbz "
-               "%ld seek %ld get %ld artcheck %ld",
+               "%s overstats count %llu hit %llu miss %llu time %ld "
+               "size %llu dbz %ld seek %ld get %ld artcheck %ld",
                Client.host, OVERcount, OVERhit, OVERmiss, OVERtime, OVERsize,
                OVERdbz, OVERseek, OVERget, OVERartcheck);
 
@@ -260,11 +266,12 @@ ExitWithStats(int x, bool readconf)
         sasl_ssf = 0;
         sasl_maxout = NNTP_MAXLEN_COMMAND;
     }
-    sasl_done();
+    if (!disable_sasl)
+        sasl_done();
 #endif /* HAVE_SASL */
 
 #if defined(HAVE_ZLIB)
-    if (compression_layer_on) {
+    if (compression_layer_on && !tls_compression_on) {
         inflateEnd(zstream_in);
         free(zstream_in);
         free(zbuf_in);
@@ -274,10 +281,11 @@ ExitWithStats(int x, bool readconf)
     }
 #endif /* HAVE_ZLIB */
 
+    /* Standard input is the client socket in both daemon and inetd mode.
+       Shut it down before hook cleanup can flush output or wait for threads.
+       This also disconnects any duplicates of the socket. */
+    shutdown(STDIN_FILENO, SHUT_RDWR);
     if (DaemonMode) {
-        shutdown(STDIN_FILENO, 2);
-        shutdown(STDOUT_FILENO, 2);
-        shutdown(STDERR_FILENO, 2);
         close(STDIN_FILENO);
         close(STDOUT_FILENO);
         close(STDERR_FILENO);
@@ -390,9 +398,11 @@ CMDcapabilities(int ac, char *av[])
      * Start the string with a space for the strstr() calls afterwards.
      * The list belongs to the SASL library; work on a copy, from which
      * insecure mechanisms may be removed. */
-    sasl_listmech(sasl_conn, NULL, " ", " ", "", &saslmechs, NULL, NULL);
-    if (saslmechs != NULL)
-        mechlist = xstrdup(saslmechs);
+    if (!disable_sasl) {
+        sasl_listmech(sasl_conn, NULL, " ", " ", "", &saslmechs, NULL, NULL);
+        if (saslmechs != NULL)
+            mechlist = xstrdup(saslmechs);
+    }
 #endif
 
     /* The client is not already authenticated. */
@@ -451,7 +461,7 @@ CMDcapabilities(int ac, char *av[])
 
 #if defined(HAVE_ZLIB)
     /* A compression layer is not active. */
-    if (!compression_layer_on) {
+    if (!disable_compress && !compression_layer_on) {
         Printf("COMPRESS DEFLATE\r\n");
     }
 #endif /* HAVE_ZLIB */
@@ -495,7 +505,7 @@ CMDcapabilities(int ac, char *av[])
 #if defined(HAVE_OPENSSL)
     /* A TLS layer is not active, a compression layer is not active,
      * and the client is not already authenticated. */
-    if (!encryption_layer_on
+    if (!disable_starttls && !encryption_layer_on
 #    if defined(HAVE_ZLIB)
         && !compression_layer_on
 #    endif /* HAVE_ZLIB */
@@ -698,7 +708,7 @@ write_buffer(const char *buff, ssize_t len)
     p = buff;
 
 #if defined(HAVE_ZLIB)
-    if (compression_layer_on) {
+    if (compression_layer_on && !tls_compression_on) {
         int r;
 
         zstream_out->next_in = (unsigned char *) p;
@@ -805,28 +815,40 @@ write_buffer(const char *buff, ssize_t len)
 static void __attribute__((__format__(printf, 1, 0)))
 VPrintf(const char *fmt, va_list args, int dotrace)
 {
-    char buff[2048], *p;
+    char buff[2048], *output, *p;
+    va_list args_copy;
+    int status;
     ssize_t len;
 
-    len = vsnprintf(buff, sizeof(buff), fmt, args);
-    if (len < 0)
+    va_copy(args_copy, args);
+    status = vsnprintf(buff, sizeof(buff), fmt, args_copy);
+    va_end(args_copy);
+    output = buff;
+    if (status < 0) {
+        buff[0] = '\0';
         len = 0;
-    else if ((size_t) len >= sizeof(buff))
-        len = sizeof(buff) - 1;
-    write_buffer(buff, len);
+    } else if ((size_t) status >= sizeof(buff)) {
+        xvasprintf(&output, fmt, args);
+        len = status;
+    } else {
+        len = status;
+    }
+    write_buffer(output, len);
 
     if (dotrace && Tracing) {
         int oerrno = errno;
 
-        /* Copy output, but strip trailing CR-LF.  Note we're assuming here
-         * that no output line can ever be longer than 2045 characters. */
-        p = buff + strlen(buff) - 1;
-        while (p >= buff && (*p == '\n' || *p == '\r'))
-            *p-- = '\0';
-        syslog(L_TRACE, "%s > %s", Client.host, buff);
+        /* Strip trailing CR-LF from the output copied to the trace. */
+        p = output + len;
+        while (p > output && (p[-1] == '\n' || p[-1] == '\r'))
+            p--;
+        *p = '\0';
+        syslog(L_TRACE, "%s > %s", Client.host, output);
 
         errno = oerrno;
     }
+    if (output != buff)
+        free(output);
 }
 
 
@@ -906,6 +928,7 @@ CatchPipe(int s UNUSED)
 static void
 WaitChild(int s NO_SIGACTION_UNUSED)
 {
+    int saved_errno = errno;
     int pid;
 
     for (;;) {
@@ -916,6 +939,43 @@ WaitChild(int s NO_SIGACTION_UNUSED)
 #ifndef HAVE_SIGACTION
     xsignal(s, WaitChild);
 #endif
+    errno = saved_errno;
+}
+
+
+/* Both daemon modes wait here before this process has a client to serve.
+   A resource shortage can leave a connection queued and the socket readable,
+   so wait a second before trying again in that case. */
+static int
+AcceptConnection(const int *fds, unsigned int count, const fd_set *listeners,
+                 int maxfd)
+{
+    unsigned int i;
+    int fd;
+
+    for (;;) {
+        fd_set ready = *listeners;
+
+        if (select(maxfd + 1, &ready, NULL, NULL, NULL) <= 0)
+            continue;
+        for (i = 0; i < count; i++) {
+            if (fds[i] < 0 || !FD_ISSET(fds[i], &ready))
+                continue;
+            fd = accept(fds[i], NULL, NULL);
+            if (fd >= 0)
+                return fd;
+            if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS
+                || errno == ENOMEM) {
+                struct timespec delay = {1, 0};
+
+                syslog(L_ERROR, "can't accept (waiting): %m");
+                /* A child exiting must not shorten the retry delay. */
+                while (nanosleep(&delay, &delay) < 0 && errno == EINTR)
+                    ;
+                break;
+            }
+        }
+    }
 }
 
 
@@ -988,9 +1048,8 @@ main(int argc, char *argv[])
     char *ListenAddr = NULL;
     char *ListenAddr6 = NULL;
     int *lfds;
-    fd_set lfdset, lfdsetread;
+    fd_set lfdset;
     unsigned int lfdcount;
-    int lfdreadcount;
     bool lfdokay;
     int lfdmax = 0;
     int fd = -1;
@@ -1003,6 +1062,7 @@ main(int argc, char *argv[])
 
     int respawn = 0;
 
+    umask(NEWSUMASK);
     setproctitle_init(argc, argv);
 
     /* Parse arguments.  Must xstrdup() optarg if used because setproctitle
@@ -1035,8 +1095,25 @@ main(int argc, char *argv[])
     if (!innconf_read(NULL))
         exit(1);
 
+    for (j = 0; j < innconf->disablecapabilities->count; j++) {
+        const char *capability = innconf->disablecapabilities->strings[j];
+        if (strcasecmp(capability, "SASL") == 0)
+            disable_sasl = true;
+        else if (strcasecmp(capability, "COMPRESS") == 0)
+            disable_compress = true;
+        else if (strcasecmp(capability, "STARTTLS") == 0)
+            disable_starttls = true;
+    }
+    for (cp = CMDtable; cp->Name; cp++) {
+        if ((disable_compress && strcmp(cp->Name, "COMPRESS") == 0)
+            || (disable_starttls && strcmp(cp->Name, "STARTTLS") == 0))
+            cp->Function = CMD_unimp;
+        if (disable_sasl && cp->Function == CMDauthinfo)
+            cp->Help = "USER name|PASS password|GENERIC program [argument ...]";
+    }
+
 #ifdef HAVE_SASL
-    if (sasl_server_init(sasl_callbacks, "INN") != SASL_OK) {
+    if (!disable_sasl && sasl_server_init(sasl_callbacks, "INN") != SASL_OK) {
         syslog(L_FATAL, "sasl_server_init() failed");
         exit(1);
     }
@@ -1243,28 +1320,7 @@ main(int argc, char *argv[])
                     --respawn;
                     pid = fork();
                     if (pid == 0) {
-                        do {
-                            fd = -1;
-
-                            /* Copy the master set because lfdsetread
-                             * will be modified. */
-                            lfdsetread = lfdset;
-                            lfdreadcount = select(lfdmax + 1, &lfdsetread,
-                                                  NULL, NULL, NULL);
-
-                            if (lfdreadcount > 0) {
-                                for (j = 0; j < lfdcount; j++) {
-                                    if (FD_ISSET(lfds[j], &lfdsetread)) {
-                                        fd = accept(lfds[j], NULL, NULL);
-                                        /* Only handle the first match.  Future
-                                         * calls to select() will handle
-                                         * possible other matches. */
-                                        if (fd >= 0)
-                                            break;
-                                    }
-                                }
-                            }
-                        } while (fd < 0);
+                        fd = AcceptConnection(lfds, lfdcount, &lfdset, lfdmax);
                         break;
                     }
                 }
@@ -1281,27 +1337,7 @@ main(int argc, char *argv[])
         } else {
             /* Fork on demand. */
             do {
-                fd = -1;
-
-                /* Copy the master set because lfdsetread will be modified. */
-                lfdsetread = lfdset;
-                lfdreadcount =
-                    select(lfdmax + 1, &lfdsetread, NULL, NULL, NULL);
-
-                if (lfdreadcount > 0) {
-                    for (j = 0; j < lfdcount; j++) {
-                        if (FD_ISSET(lfds[j], &lfdsetread)) {
-                            fd = accept(lfds[j], NULL, NULL);
-                            /* Only handle the first match.  Future calls
-                             * to select() will handle possible other matches.
-                             */
-                            if (fd >= 0)
-                                break;
-                        }
-                    }
-                }
-                if (fd < 0)
-                    continue;
+                fd = AcceptConnection(lfds, lfdcount, &lfdset, lfdmax);
 
                 for (j = 0; j <= innconf->maxforks && (pid = fork()) < 0;
                      j++) {
@@ -1466,7 +1502,8 @@ main(int argc, char *argv[])
     }
 
 #ifdef HAVE_SASL
-    SASLnewserver();
+    if (!disable_sasl)
+        SASLnewserver();
 #endif /* HAVE_SASL */
 
     if (PERMaccessconf) {
@@ -1638,6 +1675,12 @@ main(int argc, char *argv[])
                 }
             if (validcommandtoolong)
                 continue;
+        }
+
+        if (disable_sasl && cp->Function == CMDauthinfo && ac > 1
+            && strcasecmp(av[1], "SASL") == 0) {
+            Reply("%d SASL authentication unsupported\r\n", NNTP_ERR_SYNTAX);
+            continue;
         }
 
         /* Check usage. */
