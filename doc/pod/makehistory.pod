@@ -42,6 +42,21 @@ A from-spool rebuild cannot recover I<remembered> Message-IDs, so to
 migrate an existing C<hisv6> history into hissqlite without losing them, use
 hissqlite-convert(8) instead.  See hissqlite(5).
 
+With the C<tradspool> storage method, the storage tokens in history and
+overview data name the primary newsgroup of each article by a number taken
+from I<pathspool>/F<tradspool.map>.  If that file is corrupt or does not
+match the spool, stop INN and first check that every newsgroup whose
+articles you want to keep is listed in the F<active> file: B<makehistory>
+recreates F<tradspool.map> from F<active> and only scans those newsgroups,
+so articles whose primary newsgroup is missing there stay on disk without
+history or overview entries.  Then move the old history database aside if
+you want to keep it, since B<makehistory> replaces it, remove
+F<tradspool.map>, and run B<makehistory> without B<-a> or B<-x>.  If
+overview is enabled, follow L</OVERVIEW REBUILD>, but run its step 6 without
+B<-x> so that history is rebuilt too.  Newsgroups may get new numbers, so
+history and overview data written with the old F<tradspool.map> may no
+longer point to the right articles and must not be kept.
+
 =head1 OVERVIEW REBUILD
 
 I<WARNING>: If you're trying to rebuild the overview database, be sure to

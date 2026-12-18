@@ -322,6 +322,15 @@ used by C News and earlier news systems.  This method does not have
 self-expire functionality.  Cancelled articles are removed immediately.
 EXPENSIVESTAT is true for this method.
 
+The storage token of an article names its primary newsgroup by a number
+listed in I<pathspool>/F<tradspool.map>.  This file is created and updated
+automatically.  If it is corrupt or does not match the spool, stop INN,
+check that the F<active> file lists every newsgroup to recover, remove the
+file, and rebuild history, and overview if it is enabled, with
+B<makehistory> (B<-O> for overview), which recreates it from F<active>;
+tokens written with the old file may point to the wrong articles.  See
+makehistory(8) for the procedure.
+
 Advantages: It is widely used and well-understood; it can read article
 spools written by older versions of INN and it is compatible with all
 third-party INN add-ons.  This storage mechanism provides easy and direct
