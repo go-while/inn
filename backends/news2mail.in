@@ -32,12 +32,25 @@
 #     - Various other bug fixes, code and documentation improvements
 #       in 1999, 2000, 2002-2004, 2007, 2008, 2016, 2021-2024, 2026.
 
-require 5.006;
+require 5.008;
 
 use strict;
 use warnings;
 
 use FileHandle;
+use Getopt::Std;
+
+my $usage = "Usage:
+  $0 [-n]
+
+Options:
+  -n   Do not ask the MTA to queue the messages (no -odq flag).
+
+  Reads lines with a storage token followed by list names on stdin.
+";
+
+my %opt;
+getopts('n', \%opt) || die $usage;
 
 my $cfFile = $INN::Config::pathetc . "/news2mail.cf";
 my $sm = $INN::Config::pathbin . "/sm";
@@ -115,10 +128,11 @@ sub mailto {
     $sendmail =~ s!\s*%s!!;
     $sendmail =~ s!(^|\s+)-f\s*\S*!!;
     $sendmail =~ s!(^|\s+)-oem!!;
-    my @command = (
-        split(' ', $sendmail),
-        '-oee', '-odq', "-f$s", "-pNNTP:$INN::Config::pathhost", @a,
-    );
+    # Unless -n is given, ask the MTA to only queue the message (to avoid
+    # DOS attacks by mass postings).
+    my @command = (split(' ', $sendmail), '-oee');
+    push(@command, '-odq') if (!$opt{'n'});
+    push(@command, "-f$s", "-pNNTP:$INN::Config::pathhost", @a);
 
     syslog('debug', join(' ', @command)) if ($use_syslog);
 
@@ -127,9 +141,9 @@ sub mailto {
         die "bad $sendmail";
     }
 
-    my $smgr = "$sm -q $t |";
+    my $smgr = "$sm -q $t";
 
-    unless (open(SMGR, $smgr)) {
+    unless (open(SMGR, '-|', $sm, '-q', $t)) {
         syslog('error', "$smgr failed!") if ($use_syslog);
         die "bad $smgr";
     }
