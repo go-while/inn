@@ -528,7 +528,11 @@ than I<size> and ignore newsgroups aliased (by following C<=> chains) to
 names longer than I<size>.  Length checking is performed on both the local
 and remote hosts.
 
-By default, I<size> is C<0> and thus no length checking is performed.
+By default, I<size> is C<0> and no length filter is applied.  Independently
+of this filter, B<innd> limits new group names and alias targets to 497
+bytes.  If a proposed B<newgroup> exceeds this limit, B<actsync> exits
+with a nonzero status before printing or executing any B<ctlinnd>
+commands.  This check does not apply to active(5) output.
 
 =item B<-t> I<hostid>
 

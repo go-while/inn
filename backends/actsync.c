@@ -78,6 +78,7 @@
 #include "inn/innconf.h"
 #include "inn/libinn.h"
 #include "inn/messages.h"
+#include "inn/nntp.h"
 #include "inn/paths.h"
 #include "inn/qio.h"
 
@@ -1900,6 +1901,12 @@ output_grps(struct grp *grp, int grplen)
 
             /* case: group is from host2, so we need a newgroup */
         } else if (grp[i].hostid == HOSTID2) {
+            /* Match innd's newgroup limits before running any removals. */
+            if (o_flag != OUTPUT_ACTIVE
+                && (strlen(grp[i].name) > NNTP_MAXLEN_ARG
+                    || strlen(grp[i].outtype) > NNTP_MAXLEN_ARG + 1))
+                die("newgroup name or alias target exceeds %d bytes: %s",
+                    NNTP_MAXLEN_ARG, grp[i].name);
             ++add;
 
             /* case: group is from host1, but the type changed */
