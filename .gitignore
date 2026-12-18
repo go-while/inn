@@ -325,6 +325,7 @@
 /tests/nnrpd/accept.t
 /tests/nnrpd/auth-ext.t
 /tests/nnrpd/auth-program.t
+/tests/nnrpd/track.t
 /tests/nnrpd/auth-test
 /tests/nnrpd/path-host.t
 /tests/nnrpd/protocol.t

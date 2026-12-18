@@ -1006,6 +1006,8 @@ tests/data/overview/high-numbered     High-numbered article test data
 tests/data/overview/munge-data        Support script to generate test data
 tests/data/overview/reversed          Same as basic, but in reverse order
 tests/data/overview/xref              Storing on Xref header field test data
+tests/data/track                      Reader tracking fixtures (Directory)
+tests/data/track/nnrpd.track          Reader host selection rules
 tests/data/upgrade                    innupgrade test files (Directory)
 tests/data/upgrade/incoming.conf      incoming.conf file that needs fixing
 tests/data/upgrade/incoming.conf.ok   Fixed incoming.conf file
@@ -1123,6 +1125,7 @@ tests/nnrpd/path-host-t.c             Test bounded virtual-host Path matching
 tests/nnrpd/protocol.t.in             Reader protocol regression tests
 tests/nnrpd/tls.t.in                  Reader TLS connection tests
 tests/nnrpd/tlscompress-t.c           Tests for nnrpd input with TLS compression
+tests/nnrpd/track-t.c                 Tests for reader tracking host selection
 tests/nnrpd/trackpost-t.c             Tests for tracked post file names
 tests/nnrpd/virtual-path.t.in         Virtual-host Path header tests
 tests/overview                        Test suite for overview (Directory)
