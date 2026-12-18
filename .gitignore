@@ -353,6 +353,7 @@
 /tests/overview/ovsqlite-write.t
 /tests/overview/tdx-cache.t
 /tests/overview/tdx-group.t
+/tests/overview/tdx-pack.t
 /tests/overview/tradindexed.t
 /tests/overview/xref.t
 /tests/perl/minimum-version.t

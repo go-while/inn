@@ -273,6 +273,15 @@ logged through syslog.  With its default settings, B<rsyslog> wrote a
 literal C<#012> at the end of these lines.  The scripts use the new
 INN::Utils::Syslog Perl module for that.
 
+=item *
+
+When an article arrived below the lowest article number the group index
+covers, the B<tradindexed> overview method repacked the group index into a
+F<.IDX-NEW> file without emptying it first.  Entries left in that file by an
+interrupted or failed B<expireover> or C<tdx-util -R> run then became part of
+the group index, and overview searches and article lookups could return wrong
+overview data and storage tokens.  The repack now starts from an empty file.
+
 =back
 
 =head1 Upgrading to 2.7.5
