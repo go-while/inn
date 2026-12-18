@@ -34,18 +34,12 @@ LCreader(CHANNEL *cp)
     }
 
     if ((fd = accept(cp->fd, NULL, NULL)) < 0) {
-        syslog(L_ERROR, "%s cant accept CCreader %m", LogName);
+        CHANacceptfailed(cp, "LCreader");
         return;
     }
 
-    if (!isvalidfd(fd)) {
-        syslog(L_ERROR,
-               "%s cant accept CCreader: file descriptor %d too high (see "
-               "rlimitnofile in inn.conf)",
-               LogName, fd);
-        close(fd);
+    if (!CHANaccept(fd, "LCreader"))
         return;
-    }
 
     if ((new = NCcreate(fd, false, true)) != NULL) {
         memset(&new->Address, 0, sizeof(new->Address));
@@ -104,10 +98,9 @@ LCsetup(void)
         exit(1);
     }
 
-    if (!isvalidfd(i)) {
+    if (CHANfromdescriptor(i) == NULL) {
         syslog(L_FATAL,
-               "%s cant listen %s: file descriptor %d too high (see "
-               "rlimitnofile in inn.conf)",
+               "%s cant listen %s: file descriptor %d outside channel table",
                LogName, LCpath, i);
         exit(1);
     }
