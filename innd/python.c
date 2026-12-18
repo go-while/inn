@@ -36,14 +36,11 @@
  *  headers on some systems). */
 #    include "Python.h"
 
-/*  Define Py_ssize_t when it does not exist (Python < 2.5.0). */
-#    if PY_VERSION_HEX < 0x02050000
-typedef int Py_ssize_t;
-#    endif
-
 #    if PY_MAJOR_VERSION >= 3
 #        define PyInt_FromLong             PyLong_FromLong
 #        define PyString_AS_STRING         PyUnicode_AsUTF8
+#        define PyString_AsString          PyUnicode_AsUTF8
+#        define PyString_Check             PyUnicode_Check
 #        define PyString_FromStringAndSize PyBytes_FromStringAndSize
 #        define PyString_InternFromString  PyUnicode_InternFromString
 #        define PYBUFF_FROMMEMORY(str, len) \
@@ -72,6 +69,60 @@ static PyObject *art_method = NULL;
 static PyObject *mode_method = NULL;
 static PyObject *pre_reload_method = NULL;
 static PyObject *close_method = NULL;
+
+
+/* Log and clear the current exception from a Python filter or module. */
+static void
+PYlogexception(const char *context, const char *messageid, int length)
+{
+    PyObject *exception, *description;
+    const char *text;
+
+#    if PY_VERSION_HEX >= 0x030c0000
+    exception = PyErr_GetRaisedException();
+#    else
+    PyObject *type, *traceback;
+
+    PyErr_Fetch(&type, &exception, &traceback);
+    if (type != NULL)
+        PyErr_NormalizeException(&type, &exception, &traceback);
+    Py_XDECREF(type);
+    Py_XDECREF(traceback);
+#    endif
+    description = exception != NULL ? PyObject_Repr(exception) : NULL;
+    text = description != NULL ? PyString_AsString(description) : NULL;
+    if (text == NULL)
+        text = "unknown exception";
+    if (messageid != NULL && length > 0)
+        syslog(L_ERROR, "python %s on %.*s: %s", context, length, messageid,
+               text);
+    else
+        syslog(L_ERROR, "python %s: %s", context, text);
+    Py_XDECREF(description);
+    Py_XDECREF(exception);
+    /* Formatting an exception can itself raise an exception. */
+    PyErr_Clear();
+}
+
+
+/* Convert a filter return value to a string without leaving a Python
+ * exception pending or passing NULL to a C string function. */
+static const char *
+PYstring(PyObject *object, const char *method)
+{
+    const char *string;
+
+    if (!PyString_Check(object)) {
+        syslog(L_ERROR, "python %s method returned a non-string", method);
+        return NULL;
+    }
+    string = PyString_AsString(object);
+    if (string == NULL) {
+        PyErr_Clear();
+        syslog(L_ERROR, "python %s method returned an invalid string", method);
+    }
+    return string;
+}
 
 
 /*
@@ -121,6 +172,8 @@ PYartfilter(const ARTDATA *data, char *artBody, long artLen, int lines)
     const HDRCONTENT *hc = data->HdrContent;
     int hdrnum;
     int i;
+    int truth;
+    const char *string;
     static char buf[256];
     PyObject *result;
 
@@ -139,8 +192,8 @@ PYartfilter(const ARTDATA *data, char *artBody, long artLen, int lines)
     }
 
     /* ...then the body... */
-    if (artLen && artBody != NULL)
-        PYheaditem[hdrnum] = PYBUFF_FROMMEMORY(artBody, --artLen);
+    if (artBody != NULL)
+        PYheaditem[hdrnum] = PYBUFF_FROMMEMORY(artBody, artLen);
     else
         PYheaditem[hdrnum] = Py_None;
     PyDict_SetItem(PYheaders, PYbodykey, PYheaditem[hdrnum++]);
@@ -151,10 +204,28 @@ PYartfilter(const ARTDATA *data, char *artBody, long artLen, int lines)
 
     /* Now see if the filter likes it. */
     result = PyObject_CallFunction(art_method, (char *) "O", PYheaders);
-    if ((result != NULL) && PyObject_IsTrue(result))
-        strlcpy(buf, PyString_AS_STRING(result), sizeof(buf));
-    else
-        *buf = '\0';
+    *buf = '\0';
+    if (result == NULL) {
+        PYlogexception("filter_art method raised an exception",
+                       HDR(HDR__MESSAGE_ID), HDR_LEN(HDR__MESSAGE_ID));
+        PYfilter(false);
+    } else if (result != Py_None) {
+        truth = PyObject_IsTrue(result);
+        if (truth > 0) {
+            string = PYstring(result, "filter_art");
+            if (string != NULL)
+                strlcpy(buf, string, sizeof(buf));
+            else
+                strlcpy(buf, "Python filter returned an invalid result",
+                        sizeof(buf));
+        } else if (truth < 0) {
+            PyErr_Clear();
+            syslog(L_ERROR,
+                   "python filter_art method returned an invalid value");
+            strlcpy(buf, "Python filter returned an invalid result",
+                    sizeof(buf));
+        }
+    }
     Py_XDECREF(result);
 
     /* Clean up after ourselves. */
@@ -178,17 +249,37 @@ char *
 PYmidfilter(char *messageID, int msglen)
 {
     static char buf[256];
+    int truth;
+    const char *string;
     PyObject *result;
 
     if (!PythonFilterActive || PYFilterObject == NULL || msgid_method == NULL)
         return NULL;
 
-    result =
-        PyObject_CallFunction(msgid_method, (char *) "s#", messageID, msglen);
-    if ((result != NULL) && PyObject_IsTrue(result))
-        strlcpy(buf, PyString_AS_STRING(result), sizeof(buf));
-    else
-        *buf = '\0';
+    result = PyObject_CallFunction(msgid_method, (char *) "s#", messageID,
+                                   (Py_ssize_t) msglen);
+    *buf = '\0';
+    if (result == NULL) {
+        PYlogexception("filter_messageid method raised an exception",
+                       messageID, msglen);
+        PYfilter(false);
+    } else if (result != Py_None) {
+        truth = PyObject_IsTrue(result);
+        if (truth > 0) {
+            string = PYstring(result, "filter_messageid");
+            if (string != NULL)
+                strlcpy(buf, string, sizeof(buf));
+            else
+                strlcpy(buf, "Python filter returned an invalid result",
+                        sizeof(buf));
+        } else if (truth < 0) {
+            PyErr_Clear();
+            syslog(L_ERROR,
+                   "python filter_messageid method returned an invalid value");
+            strlcpy(buf, "Python filter returned an invalid result",
+                    sizeof(buf));
+        }
+    }
     Py_XDECREF(result);
 
     if (*buf != '\0')
@@ -203,7 +294,7 @@ PYmidfilter(char *messageID, int msglen)
 void
 PYmode(OPERATINGMODE CurrentMode, OPERATINGMODE NewMode, char *reason)
 {
-    PyObject *result;
+    PyObject *args, *result;
     char oldmode[10], newmode[10];
 
     if (!PythonFilterActive || PYFilterObject == NULL || mode_method == NULL)
@@ -245,8 +336,18 @@ PYmode(OPERATINGMODE CurrentMode, OPERATINGMODE NewMode, char *reason)
         break;
     }
 
-    result = PyObject_CallFunction(mode_method, (char *) "sss", oldmode,
-                                   newmode, reason);
+    /* Python can fail to decode the reason before the hook is called. */
+    args = Py_BuildValue((char *) "(sss)", oldmode, newmode, reason);
+    if (args == NULL) {
+        PYlogexception("cannot build filter_mode arguments", NULL, 0);
+        return;
+    }
+    result = PyObject_CallObject(mode_method, args);
+    Py_DECREF(args);
+    if (result == NULL) {
+        PYlogexception("filter_mode method raised an exception", NULL, 0);
+        PYfilter(false);
+    }
     Py_XDECREF(result);
 }
 
@@ -517,8 +618,9 @@ PY_hashstring(PyObject *self UNUSED, PyObject *args)
         wpos = p;
 
         /* And trailing. */
-        for (p = &wpos[worksize]; worksize > 0 && isspace((unsigned char) *p);
-             p--) {
+        for (p = wpos + worksize;
+             worksize > 0 && isspace((unsigned char) p[-1]);) {
+            p--;
             if (*p == '\n')
                 lines--;
             worksize--;
@@ -527,9 +629,11 @@ PY_hashstring(PyObject *self UNUSED, PyObject *args)
         /* Chop last 3 lines if we have >= 5.  From above chop the
          * last line which has no CR so we use 1 less here. */
         if (lines >= 4) {
-            for (i = 0, p = wpos + worksize; i < 2; p--)
+            for (i = 0, p = wpos + worksize; i < 2 && p > wpos;) {
+                p--;
                 if (*p == '\n')
                     i++;
+            }
             worksize = p - wpos;
         }
 
@@ -627,12 +731,40 @@ PyInit_INN(void)
 void
 PYclose(void)
 {
+    const size_t hdrcount = ARRAY_END(ARTheaders) - ARTheaders;
     PyObject *result;
+    size_t i;
+
+    if (!Py_IsInitialized())
+        return;
 
     if (close_method != NULL) {
         result = PyObject_CallFunction(close_method, NULL);
+        if (result == NULL)
+            PYlogexception("filter_close method raised an exception", NULL, 0);
         Py_XDECREF(result);
     }
+
+    Py_CLEAR(close_method);
+    Py_CLEAR(pre_reload_method);
+    Py_CLEAR(mode_method);
+    Py_CLEAR(art_method);
+    Py_CLEAR(msgid_method);
+    Py_CLEAR(PYFilterObject);
+    Py_CLEAR(PYFilterModule);
+    Py_CLEAR(PYheaders);
+    if (PYheadkey != NULL) {
+        for (i = 0; i < hdrcount; i++)
+            Py_CLEAR(PYheadkey[i]);
+    }
+    Py_CLEAR(PYlineskey);
+    Py_CLEAR(PYbodykey);
+    free(PYheaditem);
+    PYheaditem = NULL;
+    free(PYheadkey);
+    PYheadkey = NULL;
+    PythonFilterActive = false;
+    Py_Finalize();
 }
 
 
@@ -685,13 +817,55 @@ PYdefmethods(void)
 }
 
 
+/* Import the filter at startup or reload it on request. */
+static bool
+PYloadfilter(bool reload)
+{
+    PyObject *module, *newmodule;
+    PyObject *previous = PYFilterObject;
+
+    /* A module can call INN.set_filter_hook before raising an exception.
+     * Keep the previous registration until the module finishes loading. */
+    Py_XINCREF(previous);
+    module = PyImport_ImportModule((char *) INN_PATH_PYTHON_STARTUP_M);
+    if (module == NULL) {
+        PYlogexception("cannot import " INN_PATH_PYTHON_STARTUP_M, NULL, 0);
+    } else if (reload) {
+        newmodule = PyImport_ReloadModule(module);
+        Py_DECREF(module);
+        module = newmodule;
+        if (module == NULL)
+            PYlogexception("cannot reload " INN_PATH_PYTHON_STARTUP_M, NULL,
+                           0);
+    }
+    if (module == NULL) {
+        Py_XDECREF(PYFilterObject);
+        PYFilterObject = previous;
+        PYfilter(false);
+        return false;
+    }
+
+    Py_XDECREF(previous);
+    Py_XDECREF(PYFilterModule);
+    PYFilterModule = module;
+    if (PYFilterObject == NULL) {
+        syslog(L_ERROR, "python filter object is not defined");
+        PYfilter(false);
+        return false;
+    }
+
+    PYfilter(true);
+    PYdefmethods();
+    return true;
+}
+
+
 /*
 **  Used by "ctlinnd reload filter.python 'reason'".
 */
 int
 PYreadfilter(void)
 {
-    PyObject *newmodule = NULL;
     PyObject *result;
 
     if (!Py_IsInitialized()) {
@@ -702,43 +876,13 @@ PYreadfilter(void)
     /* If there is a filter running, let it clean up first. */
     if (pre_reload_method != NULL) {
         result = PyObject_CallFunction(pre_reload_method, NULL);
+        if (result == NULL)
+            PYlogexception("filter_before_reload method raised an exception",
+                           NULL, 0);
         Py_XDECREF(result);
     }
 
-    /* We need to reimport the module before reloading it because otherwise,
-     * it might not be taken into account by Python.
-     * See Python API documentation:
-     *     If a module is syntactically correct but its initialization fails,
-     *     the first import statement for it does not bind its name locally,
-     *     but does store a (partially initialized) module object in
-     *     sys.modules.  To reload the module, you must first import it again
-     *     (this will bind the name to the partially initialized module object)
-     *     before you can reload() it.
-     */
-    PYFilterModule = PyImport_ImportModule((char *) INN_PATH_PYTHON_STARTUP_M);
-    if (PYFilterModule == NULL) {
-        syslog(L_ERROR, "failed to reimport external python module");
-    }
-
-    if ((newmodule = PyImport_ReloadModule(PYFilterModule)) == NULL) {
-        syslog(L_ERROR, "cant reload python filter module");
-        PYfilter(false);
-        return 0;
-    }
-
-    Py_XDECREF(PYFilterModule);
-    PYFilterModule = newmodule;
-
-    if (PYFilterObject == NULL) {
-        syslog(L_ERROR, "python reload error, filter object not defined");
-        PYfilter(false);
-        return 0;
-    }
-
-    PYfilter(true);
-    PYdefmethods();
-
-    return 1;
+    return PYloadfilter(true);
 }
 
 
@@ -783,19 +927,8 @@ PYsetup(void)
         return;
     }
 
-    PYFilterModule = PyImport_ImportModule((char *) INN_PATH_PYTHON_STARTUP_M);
-    if (PYFilterModule == NULL)
-        syslog(L_ERROR, "failed to import external %s python module",
-               INN_PATH_PYTHON_STARTUP_M);
-
-    if (PYFilterObject == NULL) {
-        syslog(L_ERROR, "python filter object is not defined");
-        PYfilter(false);
-    } else {
-        PYfilter(true);
-        PYdefmethods();
+    if (PYloadfilter(false))
         syslog(L_NOTICE, "defined python methods");
-    }
 
     /* Grab space for these so we aren't forever recreating them.  We also
      * cut the body and the line count into PYheaditem, so it needs to be
