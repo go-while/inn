@@ -19,6 +19,93 @@
 **  The locking problem is handled by semaphore.
 */
 
+/*
+**  Internals and on-disk format.
+**
+**  The structures below are read and written directly to disk, so the files
+**  are endian-dependent and possibly architecture-dependent (sizes of int,
+**  long, off_t and time_t, and structure padding).
+**
+**  Buffindexed has two parts: a block manager for the buffers listed in
+**  buffindexed.conf, and an overview manager that stores the index and the
+**  overview data of each newsgroup in those blocks.
+**
+**  Block manager.  Each buffer starts with a header area of ovbuff->base
+**  bytes, followed by blocks of OV_BLOCKSIZE (8 KB).  Block n of a buffer is
+**  at offset base + n * OV_BLOCKSIZE, and a block is designated by an OV
+**  struct (the index of the buffer from buffindexed.conf and the block
+**  number).  The header area holds:
+**
+**    - at offset 0, an OVBUFFHEAD: the magic string "ovbuff", the path of
+**      the buffer, its index, its length, the total, used and next free
+**      block numbers and the time of the last update, all as hexadecimal
+**      ASCII strings, followed by a version number (OVBUFF_VERSION) and
+**      binary copies of the next free block and the number of used blocks;
+**    - at offset OV_BEFOREBITF (8 KB), a bitfield with one bit per block,
+**      set when the block is in use.
+**
+**  Its size is the size of the bitfield plus 8 KB, rounded up to the next
+**  multiple of hdr_pagesize (16 KB, or the system page size if larger).
+**  The whole header area is loaded into a System V shared memory segment
+**  shared by all the processes using the buffer, and protected by a
+**  semaphore (see shmem.c).  It is written back to disk every
+**  ovflushcount updates and when the overview is closed.  A buffer without
+**  the magic string, or with another path in its header, is initialized as
+**  empty; a buffer whose index or length does not match buffindexed.conf
+**  is refused.
+**
+**  ovblocknew() hands out a free block, taking the buffers in turn, and
+**  ovblockfree() releases one.  The block manager does not know whether a
+**  block holds index or data.
+**
+**  Overview manager.  The group index is a separate file, group.index in
+**  pathdb (not the tradindexed file of the same name).  It starts with a
+**  GROUPHEADER: a magic number, a hash table of GROUPHEADERHASHSIZE heads
+**  of chains, and the head of a free list.  It is followed by an array of
+**  GROUPENTRY records, addressed by their record number (GROUPLOC); the
+**  file grows by 1024 records at a time, added to the free list.  A group is
+**  found by the MD5 hash of its name: the first bytes of the hash select a
+**  chain, which is followed through the next fields until an entry with the
+**  same hash is found.  Each GROUPENTRY holds the low and high water marks,
+**  the article count, the status flag, the time of the last expiry and of
+**  the deletion of the group, and the blocks in use:
+**
+**    - baseindex, the first index block of the group;
+**    - curindex and curindexoffset, the index block being filled and the
+**      number of entries already in it;
+**    - curdata and curoffset, the data block being filled and the offset
+**      of its free space.
+**
+**  An index block is an OVBLOCK: an OVINDEXHEAD (the next index block of the
+**  group, and the lowest and highest article numbers in this block)
+**  followed by OVINDEXMAX OVINDEX entries.  Each OVINDEX describes one
+**  article: its number, its storage token, its arrival and expiration
+**  times, and where its overview data is (data block, offset and length).
+**  The index blocks of a group form a chain starting at baseindex.  A data
+**  block holds the overview data of several articles of the group, one
+**  after the other.  Every block, index or data, belongs to a single group.
+**  The overview data of an article must fit in one block.
+**
+**  Adding an article (ovaddrec) appends its data to the current data block
+**  (or to a new one if it does not fit) and its index entry to the current
+**  index block (or to a new one, linked from the previous one, if it is
+**  full).  Index entries are therefore in arrival order, not in article
+**  number order.  To read a group, ovgroupmmap() loads all its index
+**  entries, sorts them by article number and keeps only one entry for each
+**  number.
+**
+**  Expiring a group (buffindexed_expiregroup) copies the entries of the
+**  articles still present into a new set of blocks, then frees all the old
+**  blocks and replaces the group entry.  Removing a group only marks its
+**  entry as deleted (and clears its hash).  Its blocks are freed by the
+**  final pass of expireover (OVexpiregroup with a NULL group), which does
+**  not read the deleted field: it frees the blocks of every slot with a
+**  non-zero count that was not expired during this run (expired <
+**  OVrealnow).  That pass does not run with expireover -f, and frees
+**  nothing when groupbaseexpiry is false (OVrealnow is then 0).  With the
+**  defaults, it thus frees the blocks of the deleted groups.
+*/
+
 #include "portable/system.h"
 
 #include "portable/mmap.h"
@@ -262,7 +349,7 @@ static long pagesize = 0;
 static long hdr_pagesize = OV_HDR_MIN_PAGESIZE;
 static OVBUFF *ovbufftab = NULL;
 static OVBUFF *ovbuffnext = NULL;
-static int GROUPfd;
+static int GROUPfd = -1;
 static GROUPHEADER *GROUPheader = NULL;
 static GROUPENTRY *GROUPentries = NULL;
 static int GROUPcount = 0;
@@ -345,7 +432,7 @@ ovparse_part_line(char *l)
         return false;
     }
     *p = '\0';
-    ovbuff = xmalloc(sizeof(OVBUFF));
+    ovbuff = xcalloc(1, sizeof(*ovbuff));
     ovbuff->index = strtoul(l, NULL, 10);
     for (; tmp != (OVBUFF *) NULL; tmp = tmp->next) {
         if (tmp->index == ovbuff->index) {
@@ -364,7 +451,6 @@ ovparse_part_line(char *l)
         return false;
     }
     *p = '\0';
-    memset(ovbuff->path, '\0', OVBUFFPASIZ);
     strlcpy(ovbuff->path, l, OVBUFFPASIZ);
     if (stat(ovbuff->path, &sb) < 0) {
         warn("buffindexed: file '%s' does not exist, ignoring '%u'",
@@ -401,9 +487,6 @@ ovparse_part_line(char *l)
     }
     ovbuff->len = len;
     ovbuff->fd = -1;
-    ovbuff->next = (OVBUFF *) NULL;
-    ovbuff->dirty = 0;
-    ovbuff->bitfield = NULL;
     ovbuff->nextchunk = 1;
 
     if (ovbufftab == (OVBUFF *) NULL)
@@ -684,6 +767,7 @@ ovbuffinit_disks(void)
         ovlock(ovbuff,
                (ovbuffmode & OV_WRITE) ? INN_LOCK_WRITE : INN_LOCK_READ);
 
+        memset(&dpx, 0, sizeof(dpx));
         if (pread(ovbuff->fd, &dpx, sizeof(OVBUFFHEAD), 0) < 0) {
             syswarn("buffindexed: cant read from %s", ovbuff->path);
             ovlock(ovbuff, INN_LOCK_UNLOCK);
@@ -1085,13 +1169,13 @@ ovblockfree(OV ov)
 }
 
 bool
-buffindexed_open(int mode)
+buffindexed_open(int mode, int fdlimit UNUSED)
 {
-    char *groupfn;
+    char *groupfn = NULL;
     struct stat sb;
     off_t groupsize;
     enum inn_locktype locktype;
-    int i, flag;
+    int i, flag, saved_errno;
     static int uninitialized = 1;
     ULONG on, off;
 
@@ -1127,13 +1211,11 @@ buffindexed_open(int mode)
         }
     }
     memset(&groupdatablock, '\0', sizeof(groupdatablock));
-    if (!ovbuffread_config()) {
-        return false;
-    }
+    if (!ovbuffread_config())
+        goto fail;
     Needunlink = true;
-    if (!ovbuffinit_disks()) {
-        return false;
-    }
+    if (!ovbuffinit_disks())
+        goto fail;
 
     groupfn = concatpath(innconf->pathdb, "group.index");
     if (Needunlink && unlink(groupfn) == 0) {
@@ -1143,42 +1225,30 @@ buffindexed_open(int mode)
         groupfn, (ovbuffmode & OV_WRITE) ? O_RDWR | O_CREAT : O_RDONLY, 0660);
     if (GROUPfd < 0) {
         syswarn("buffindexed: Could not create %s", groupfn);
-        free(groupfn);
-        return false;
+        goto fail;
     }
 
     locktype = (mode & OV_WRITE) ? INN_LOCK_WRITE : INN_LOCK_READ;
     if (!GROUPlockhash(locktype)) {
         syswarn("buffindexed: Could not lock %s", groupfn);
-        free(groupfn);
-        close(GROUPfd);
-        return false;
+        goto fail;
     }
 
     if (fstat(GROUPfd, &sb) < 0) {
         syswarn("buffindexed: Could not fstat %s", groupfn);
-        GROUPlockhash(INN_LOCK_UNLOCK);
-        free(groupfn);
-        close(GROUPfd);
-        return false;
+        goto fail;
     }
     if (sb.st_size < 0) {
         errno = EOVERFLOW;
         syswarn("buffindexed: invalid size for %s", groupfn);
-        GROUPlockhash(INN_LOCK_UNLOCK);
-        free(groupfn);
-        close(GROUPfd);
-        return false;
+        goto fail;
     }
     if (sb.st_size > (off_t) sizeof(GROUPHEADER)) {
         flag = GROUPmappingprot(mode);
         if (!GROUPentrycount(sb.st_size, &GROUPcount)
             || !GROUPfilesize(GROUPcount, &groupsize)) {
             syswarn("buffindexed: invalid size for %s", groupfn);
-            GROUPlockhash(INN_LOCK_UNLOCK);
-            free(groupfn);
-            close(GROUPfd);
-            return false;
+            goto fail;
         }
         GROUPmapsize = (size_t) groupsize;
         GROUPheader = mmap(0, GROUPmapsize, flag, MAP_SHARED, GROUPfd, 0);
@@ -1187,21 +1257,14 @@ buffindexed_open(int mode)
                     groupfn);
             GROUPheader = NULL;
             GROUPmapsize = 0;
-            GROUPlockhash(INN_LOCK_UNLOCK);
-            free(groupfn);
-            close(GROUPfd);
-            return false;
+            goto fail;
         }
         GROUPentries = (void *) &GROUPheader[1];
     } else {
         GROUPcount = 0;
         GROUPmapsize = 0;
-        if (!GROUPexpand(mode)) {
-            GROUPlockhash(INN_LOCK_UNLOCK);
-            free(groupfn);
-            close(GROUPfd);
-            return false;
-        }
+        if (!GROUPexpand(mode))
+            goto fail;
     }
     GROUPlockhash(INN_LOCK_UNLOCK);
     fdflag_close_exec(GROUPfd, true);
@@ -1210,6 +1273,13 @@ buffindexed_open(int mode)
     Cutofflow = false;
 
     return true;
+
+fail:
+    saved_errno = errno;
+    free(groupfn);
+    buffindexed_close();
+    errno = saved_errno;
+    return false;
 }
 
 static GROUPLOC
@@ -2507,7 +2577,7 @@ gettoken(ARTNUM artnum, TOKEN *token)
         }
     }
     /* i == 0 */
-    if (Gib[offset].artnum != artnum) {
+    if (offset >= Gibcount || Gib[offset].artnum != artnum) {
         /* article not found */
         return false;
     }
@@ -2576,7 +2646,8 @@ buffindexed_getartinfo(const char *group, ARTNUM artnum, TOKEN *token)
 }
 
 bool
-buffindexed_expiregroup(const char *group, int *lo, struct history *h)
+buffindexed_expiregroup(const char *group, int *lo,
+                        const struct overview_lookup *lookup)
 {
     void *handle;
     GROUPENTRY newge, *ge;
@@ -2587,7 +2658,6 @@ buffindexed_expiregroup(const char *group, int *lo, struct history *h)
     TOKEN token;
     ARTNUM artnum = 0;
     ARTNUM low, high;
-    ARTHANDLE *ah;
     char flag;
     HASH hash;
     time_t arrived = 0;
@@ -2673,17 +2743,8 @@ buffindexed_expiregroup(const char *group, int *lo, struct history *h)
     }
     while (
         ovsearch(handle, &artnum, &data, &len, &token, &arrived, &expires)) {
-        ah = NULL;
-        if (len == 0)
+        if (len == 0 || !OVarticleexists(lookup, token, data, len))
             continue;
-        if (!SMprobe(EXPENSIVESTAT, &token, NULL) || OVstatall) {
-            if ((ah = SMretrieve(token, RETR_STAT)) == NULL)
-                continue;
-            SMfreearticle(ah);
-        } else {
-            if (!OVhisthasmsgid(h, data))
-                continue;
-        }
         if (innconf->groupbaseexpiry
             && OVgroupbasedexpire(token, group, data, len, arrived, expires))
             continue;
@@ -2803,7 +2864,6 @@ buffindexed_ctl(OVCTLTYPE type, void *val)
 void
 buffindexed_close(void)
 {
-    struct stat sb;
     OVBUFF *ovbuff = NULL;
 #ifdef OV_DEBUG
     FILE *F = NULL;
@@ -2819,6 +2879,8 @@ buffindexed_close(void)
 #ifdef OV_DEBUG
     ovbuff = ovbufftab;
     for (; ovbuff != (OVBUFF *) NULL; ovbuff = ovbuff->next) {
+        if (ovbuff->trace == NULL)
+            continue;
         for (i = 0; i < ovbuff->totalblk; i++) {
             trace = &ovbuff->trace[i];
             if (trace->ov_trace == NULL)
@@ -2875,16 +2937,15 @@ buffindexed_close(void)
             Cachesearch = NULL;
         }
     }
-    if (fstat(GROUPfd, &sb) < 0)
-        return;
-    close(GROUPfd);
+    if (GROUPfd >= 0) {
+        close(GROUPfd);
+        GROUPfd = -1;
+    }
 
     if (GROUPheader) {
-        if (munmap((void *) GROUPheader, GROUPmapsize) < 0) {
+        if (munmap((void *) GROUPheader, GROUPmapsize) < 0)
             syswarn("buffindexed: could not munmap group.index in "
                     "buffindexed_close");
-            return;
-        }
         GROUPheader = NULL;
         GROUPentries = NULL;
         GROUPmapsize = 0;
@@ -2943,7 +3004,7 @@ main(int argc, char **argv)
             exit(1);
         }
     }
-    if (!buffindexed_open(OV_READ)) {
+    if (!buffindexed_open(OV_READ, 0)) {
         fprintf(stderr, "buffindexed_open failed\n");
         exit(1);
     }
