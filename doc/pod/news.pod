@@ -221,6 +221,12 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+With tagged hashing, the hisv6 history index now retains the first
+offset for a duplicate Message-ID, as the default index already does.
+hisv6 logs these duplicates as C<dbzstore duplicate message-id>.
+
 =back
 
 =head1 Upgrading to 2.7.5
