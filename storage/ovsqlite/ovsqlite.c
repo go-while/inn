@@ -13,9 +13,11 @@
 **  by eliminating the IPC round-trip and server serialization bottleneck.
 */
 
-#include "ovsqlite.h"
+#include "portable/system.h"
+
 #include "inn/messages.h"
 #include "ovsqlite-private.h"
+#include "ovsqlite.h"
 
 #ifdef HAVE_SQLITE3
 
@@ -37,7 +39,7 @@
 #    include "../ovinterface.h"
 
 #    include "inn/sqlite-helper.h"
-#    include "sql-read.h"
+#    include "storage/ovsqlite/sql-read.h"
 #    include <sqlite3.h>
 
 #    ifdef HAVE_ZLIB
@@ -113,7 +115,7 @@ reader_unpack_length(z_stream *stream)
     walk = stream->next_in;
     c = *walk++;
     lenlen = 1;
-    while (c & (1U << (8 - lenlen)))
+    while (lenlen <= 5 && (c & (1U << (8 - lenlen))))
         lenlen++;
     if (lenlen > 5 || lenlen > stream->avail_in)
         return ~0U;
@@ -181,9 +183,12 @@ reader_decompress(uint8_t const *overview, uint32_t overview_len,
             (char *) reader_inflation.next_out - reader_flate->data;
         reader_inflation.next_in = NULL;
         reader_inflation.avail_in = 0;
-        if (status != Z_STREAM_END || reader_inflation.avail_out > 0)
+        if (status != Z_STREAM_END || reader_inflation.avail_out > 0) {
+            inflateReset(&reader_inflation);
             return NULL;
-        inflateReset(&reader_inflation);
+        }
+        if (inflateReset(&reader_inflation) != Z_OK)
+            return NULL;
         *out_len = reader_flate->left;
         return (uint8_t *) reader_flate->data;
     } else {
@@ -519,7 +524,7 @@ server_connect(void)
         return false;
     }
     close(fd);
-    if (got < sizeof port) {
+    if ((size_t) got < sizeof port) {
         warn("ovsqlite: unexpected EOF while reading port file");
         return false;
     }
@@ -703,7 +708,7 @@ server_handshake(uint32_t mode)
 }
 
 bool
-ovsqlite_open(int mode)
+ovsqlite_open(int mode, int fdlimit UNUSED)
 {
     if (direct_reader || sock != -1) {
         warn("ovsqlite_open called more than once");
@@ -1448,7 +1453,7 @@ ovsqlite_getartinfo(const char *group, ARTNUM artnum, TOKEN *token)
 }
 
 static bool
-expire_one(char const *group, int *low, struct history *h)
+expire_one(char const *group, int *low, const struct overview_lookup *lookup)
 {
     unsigned int code;
     uint32_t space = SEARCHSPACE;
@@ -1528,8 +1533,7 @@ expire_one(char const *group, int *low, struct history *h)
             TOKEN token;
             char *overview;
             uint32_t overview_len;
-            bool delete = false;
-            ARTHANDLE *ah = NULL;
+            bool delete;
 
             if (!unpack_now(response, &artnum, sizeof artnum))
                 return false;
@@ -1547,16 +1551,7 @@ expire_one(char const *group, int *low, struct history *h)
             if (!overview)
                 return false;
 
-            if (!SMprobe(EXPENSIVESTAT, &token, NULL) || OVstatall) {
-                ah = SMretrieve(token, RETR_STAT);
-                if (ah) {
-                    SMfreearticle(ah);
-                } else {
-                    delete = true;
-                }
-            } else {
-                delete = !OVhisthasmsgid(h, overview);
-            }
+            delete = !OVarticleexists(lookup, token, overview, overview_len);
             if (!delete && innconf->groupbaseexpiry) {
                 delete = OVgroupbasedexpire(token, group, overview,
                                             overview_len, arrived, expires);
@@ -1622,7 +1617,8 @@ expire_finish(void)
 }
 
 bool
-ovsqlite_expiregroup(char const *group, int *low, struct history *h)
+ovsqlite_expiregroup(char const *group, int *low,
+                     const struct overview_lookup *lookup)
 {
     if (direct_reader) {
         warn("ovsqlite: expiregroup not available in direct reader mode");
@@ -1633,7 +1629,7 @@ ovsqlite_expiregroup(char const *group, int *low, struct history *h)
         return false;
     }
     if (group) {
-        return expire_one(group, low, h);
+        return expire_one(group, low, lookup);
     } else {
         return expire_finish();
     }
@@ -1712,7 +1708,7 @@ ovsqlite_close(void)
 #else /* ! HAVE_SQLITE3 */
 
 bool
-ovsqlite_open(int mode UNUSED)
+ovsqlite_open(int mode UNUSED, int fdlimit UNUSED)
 {
     warn("ovsqlite: SQLite support not enabled");
     return false;
@@ -1779,7 +1775,7 @@ ovsqlite_getartinfo(const char *group UNUSED, ARTNUM artnum UNUSED,
 
 bool
 ovsqlite_expiregroup(const char *group UNUSED, int *lo UNUSED,
-                     struct history *h UNUSED)
+                     const struct overview_lookup *lookup UNUSED)
 {
     return false;
 }
