@@ -72,7 +72,8 @@ maximum number of connections to allow), if the value is not defined in the
 peer entry, then the enclosing groups are examined for the entry (starting
 at the closest enclosing group).  If there are no enclosing groups, or the
 enclosing groups don't define the key/value, then the value at global scope
-is used.  A small example could be:
+is used.  Place global and group defaults before the peers or nested groups
+that should inherit them.  A small example could be:
 
     # Global value applied to all peers that have no value of their own.
     max-connections: 5
@@ -119,9 +120,11 @@ The following keys are allowed:
 
 =item I<hold-time>
 
-This key requires a positive integer value.  It defines the hold time
-before closing, if the connection is over I<max-connections>.  A value
-of zero specifies immediate close.  The default is C<0>.
+When a peer reaches I<max-connections>, B<innd> holds an additional
+connection for up to this many seconds.  It sends the greeting immediately
+and starts reading commands when a slot becomes available.  If the hold
+time expires first, B<innd> closes the connection.  The default of C<0>
+refuses the connection immediately with a 400 response.
 
 =item I<hostname>
 
@@ -136,6 +139,9 @@ the hostname defaults to the label of the peer.
 
 This key requires a string value.  It is used if you wish to require
 a peer's user name retrieved through identd(8) to match the specified string.
+If the check fails, B<innd> hands the connection to B<nnrpd> unless
+I<noreader> is enabled in F<inn.conf>, in which case it rejects the connection
+with a 502 response.
 Note that currently B<innd> does not implement any timeout in B<identd>
 callbacks, so enabling this option may cause B<innd> to hang if the remote
 peer does not respond to ident callbacks in a reasonable timeframe.

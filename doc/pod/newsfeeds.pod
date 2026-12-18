@@ -297,13 +297,13 @@ whitespace.  The valid flags are:
 
 =item B<E<lt>> I<size>
 
-An article will only be sent to this site if it is less than I<size> bytes
-long.  The default is no limit.
+An article will only be sent to this site if it is at most I<size> bytes
+long.  A size of C<0> disables this test.  The default is no limit.
 
 =item B<E<gt>> I<size>
 
-An article will only be sent to this site if it is greater than I<size>
-bytes long.  The default is no limit.
+An article will only be sent to this site if it is at least I<size>
+bytes long.  A size of C<0> disables this test.  The default is no limit.
 
 =item B<A> I<checks>
 
@@ -451,9 +451,11 @@ sometimes more appropriate for some uses of this flag.)
 
 The flag specifies the size of the internal buffer for a file feed.  If
 there are more file feeds than allowed by the system, they will be
-buffered internally in least-recently-used order.  If the internal buffer
-grows bigger than I<size> bytes, however, the data will be written out to
-the appropriate file.  The default value is S<C<16> KB>.
+buffered internally in least-recently-used order.  When the buffer
+reaches I<size> bytes, B<innd> tries to write the data to the batch file.
+If the file cannot be reopened, B<innd> keeps the queued records in
+memory and retries after another I<size> bytes have accumulated.
+An explicit flush retries immediately.  The default value is S<C<16> KB>.
 
 =item B<N> I<status>
 
@@ -477,10 +479,9 @@ header field added by the local server.
 
 =item B<P> I<priority>
 
-The nice priority that this channel or program feed should receive.  This
-should be a positive number between 0 and 20 and is the priority that the
-new process will run with.  This flag can be used to raise the priority to
-normal if you're using the I<nicekids> parameter in F<inn.conf>.
+The nice(2) increment for this channel or program feed, in place of
+I<nicekids> in F<inn.conf>.  A value of C<0> preserves the nice value
+inherited from B<innd>.
 
 =item B<Q> I<hashfeed>
 

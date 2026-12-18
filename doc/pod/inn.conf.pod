@@ -134,9 +134,8 @@ What to put into the Path header field to represent the local site.  This path
 identity is added to the Path header field body of all articles that pass
 through the system, including locally posted articles, and is also used when
 processing some control messages and when naming the server in status reports.
-There is no default value; this parameter must be set in F<inn.conf> or INN
-will not start.  A good value to use is the fully qualified hostname of the
-system.
+The default is the fully qualified hostname of the system.  If INN cannot
+determine that name, set this parameter explicitly so B<innd> can start.
 
 The main purpose of the path identity is to avoid being proposed by your peers
 articles that already contain your path identity in their Path header fields.
@@ -477,11 +476,13 @@ as posted to unwanted newsgroups in the F<news> log file.
 
 =item I<wipcheck>
 
-If INN is offered an article by a peer on one channel, it will return
-deferral responses (code 436) to all other offers of that article for this
-many seconds.  (After this long, if the peer that offered the article
-still hasn't sent it, it will be accepted from other channels.)  The
-default value is C<5> and probably doesn't need to be changed.
+When a peer offers an article, B<innd> defers competing offers on other
+channels for this many seconds (436 for IHAVE or 431 for CHECK).  If
+I<resendid> is false in F<incoming.conf> for the peer making the competing
+offer, B<innd> refuses that offer instead.  While an article transfer is in
+progress, B<innd> can extend the interval by up to 300 seconds based on
+transfer times on the original channel.  The default value is C<5> and
+probably doesn't need to be changed.
 
 =item I<wipexpire>
 
@@ -579,10 +580,19 @@ default is true.
 Controls the Bloom filter used by B<expireover> to accelerate overview
 expiration.  The value is the reciprocal of the desired false positive
 rate: for example, C<10000> means a 1-in-10,000 (0.01%) false positive
-rate.  Higher values use more memory but produce fewer false positives.
-At the default of C<10000>, memory usage is approximately 20 bits per
-article in the history database (e.g., S<48 MB> for 20 million articles,
-S<2.4 GB> for 1 billion articles).
+rate.  With normal sizing, higher settings use more memory and yield
+fewer false positives; once the size is capped (see below), a higher
+setting only adds hash probes and can raise the false positive rate.
+The supported settings are 10, 20, 50, 100, 200, 500, 1000, 2000, 5000,
+10000, 20000, 50000, 100000, 1000000 and 10000000.  Other positive
+values use the next higher setting, or the maximum if they exceed it.
+
+At the default of C<10000>, the filter normally uses 20 bits per
+estimated history entry (about S<48 MiB> for 20 million estimated
+entries or S<2.3 GiB> for one billion).  The minimum is 64 bits, and
+32-bit platforms cap the size at about S<256 MiB>.  The C<hisv6>
+estimate deliberately overcounts entries based on the history file
+size.  The C<hissqlite> estimate uses the space occupied in the database.
 
 Setting this to C<0> disables the Bloom filter entirely, falling back
 to per-article history lookups (the pre-existing behavior).  This is
@@ -808,14 +818,19 @@ How many cache slots to reserve for open overview files.  If INN is
 writing overview files (see I<enableoverview>), I<ovmethod> is set to
 C<tradindexed>, and this is set to a value other than C<0>, INN will keep
 around and open that many recently written-to overview files in case more
-articles come in for those newsgroups.  Every overview cache slot consumes
-two file descriptors, so be careful not to set this value too high.  You
-may be able to use the C<ulimit -n> command to see how many open file
-descriptors your operating system allows.  innd(8) also uses an open file
-descriptor for each incoming feed and outgoing channel or batch file, and
-if it runs out of open file descriptors, it may throttle and stop accepting
-new news.  The default value is C<128> (which is probably still too low if
-you have a large number of file descriptors available).
+articles come in for those newsgroups.  The default is C<128> slots.
+
+Each cache slot uses two file descriptors.  B<tradindexed> allows one
+cache slot per four usable descriptors.  In B<innd>, the number of usable
+descriptors is the smaller of the process limit and the channel table
+size (see I<rlimitnofile>).  Other programs use the process limit.
+This leaves at least half the usable descriptor range for channels,
+other files and opening a new group before evicting an old one.
+
+You may need a smaller cache on a busy server.  Use C<ulimit -n> to check
+the file descriptor limit.  innd(8) uses an open file descriptor for each
+incoming feed and outgoing channel or batch file.  If it runs out of file
+descriptors, it may throttle and stop accepting new news.
 
 Please have a look at the documentation of the I<rlimitnofile> parameter,
 as increasing the default value may lead to an exhaustion of usable file
@@ -1036,8 +1051,8 @@ XPAT).  The primary use of this setting is to prevent B<nnrpd> from returning
 information about articles which are no longer present on the server but which
 still have overview data available.  Checking existence with an unconditional
 C<SMretrieve> slows down the overview commands; with I<expiretombstone> also
-enabled (see below) the check uses an in-memory hash lookup instead and is
-cheaper than disabling the check on tradspool/timehash/timecaf backends.
+enabled (see below), B<nnrpd> can use an in-memory hash lookup to avoid
+a per-article storage lookup on the tradspool, timehash and timecaf backends.
 The trade-off remains: enabling this reduces the number of "article is
 missing" errors seen by the client.  This is a boolean value and the default
 is true.
@@ -1095,8 +1110,8 @@ and the default is unset.
 =item I<nnrpdloadlimit>
 
 If set to a value other than C<0>, connections to nnrpd will be refused
-if the system load average is higher than this value.  The default value
-is C<16>.
+if the one-minute load average, rounded to the nearest integer, is higher
+than this value.  The default value is C<16>.
 
 =item I<noreader>
 
@@ -1122,8 +1137,10 @@ determined by nnrpd's PID and launch time.  Currently the information
 recorded includes initial connection and posting; only information about
 clients listed in F<nnrpd.track> is recorded.  In addition, every posted
 article will be saved in I<pathlog>/trackposts/track.I<message-id>, where
-I<message-id> is the message ID of the post.  This is a boolean value and
-the default is false.
+I<message-id> is the message ID of the post.  If the message ID contains a
+C</>, or the resulting file name would exceed the limit of the filesystem
+containing F<trackposts>, its canonical 32-digit hash is used in the file name
+instead.  This is a boolean value and the default is false.
 
 =item I<tradindexedmmap>
 
@@ -1721,8 +1738,8 @@ default value.
 How frequently (in seconds) innd(8) should write out a status
 report.  The report is written to I<pathhttp>/inn_status.html or
 I<pathlog>/inn.status depending on the value of I<htmlstatus>.  If this
-is set to C<0> or C<false>, status reporting is disabled.  The default
-value is C<600> (that is to say reports are written every 10 minutes).
+is set to C<0>, status reporting is disabled.  The default value is C<600>
+(that is to say reports are written every 10 minutes).
 
 =item I<timer>
 
@@ -1810,16 +1827,16 @@ overview storage method.  The default value is C<1024> (S<1 MB>).
 
 =item I<maxcmdreadsize>
 
-If set to anything other than C<0>, maximum buffer size (in bytes) for
-reading NNTP command will have this value.  It should not be large on
-systems which are slow to process and store articles, as that would lead
+A nonzero value limits how many bytes innd(8) reads at a time while
+receiving NNTP commands.  It should not be large on systems which are
+slow to process and store articles, as that would lead
 to innd(8) spending a long time on each channel and keeping other channels
 waiting.  The default value is BUFSIZ defined in stdio.h (usually between
 C<1024> and C<8192> in most environments, see setbuf(3)).
 
 =item I<maxforks>
 
-How many times to attempt a fork(2) before giving up.  The default value
+How many times to retry a failed fork(2) before giving up.  The default value
 is C<10>.
 
 =item I<maxlisten>
@@ -1831,30 +1848,30 @@ you notice that some connection requests get dropped.
 
 =item I<nicekids>
 
-If set to anything other than C<0>, all child processes of innd(8) will
-have this nice(2) value.  This is usually used to give all child processes
-of innd(8) a lower priority (higher nice value) so that innd(8) can get
-the lion's share of the CPU when it needs it.  The default value is C<4>.
+The default nice(2) increment for child processes spawned by innd(8).
+In daemon mode, nnrpd(8) also applies it in each connection child.
+This is usually used to give child processes a lower priority (higher nice
+value) so that innd(8) can get the lion's share of the CPU when it needs
+it.  A value of C<0> leaves the inherited priority unchanged.  The
+default value is C<4>.
 
 =item I<nicenewnews>
 
-If set to anything greater than C<0>, all nnrpd(8) processes that receive
-and process a NEWNEWS command will nice(2) themselves to this value
-(giving other nnrpd processes a higher priority).  The default value is
-C<0>.  Note that this value will be ignored if set to a lower value than
-I<nicennrpd> (or I<nicekids> if nnrpd(8) is spawned from innd(8)).
+The nice(2) increment that nnrpd(8) applies once, before the first
+eligible NEWNEWS search.  It is cumulative with I<nicennrpd> and
+I<nicekids> when those increments apply.  The default value is C<0>,
+which leaves the priority unchanged.
 
 =item I<nicennrpd>
 
-If set to anything greater than C<0>, all nnrpd(8) processes will nice(2)
-themselves to this value.  This gives other news processes a higher
-priority and can help overchan(8) keep up with incoming news (if that's
+At startup, nnrpd(8) increases its inherited nice value by this amount.
+A positive value gives other news processes a higher priority and can
+help overchan(8) keep up with incoming news (if that's
 the object, be sure overchan(8) isn't also set to a lower priority via
-I<nicekids>).  The default value is C<0>, which will cause nnrpd(8)
-processes spawned from innd(8) to use the value of I<nicekids>, while
-nnrpd(8) run as a daemon will use the system default priority.  Note that
-for nnrpd(8) processes spawned from innd(8), this value will be ignored if
-set to a value lower than I<nicekids>.
+I<nicekids>).  This increment is cumulative with I<nicekids> both when
+innd(8) starts the reader and when a daemon-mode reader forks a
+connection child.  The default value is C<0>, which leaves the startup
+priority unchanged.
 
 =item I<pauseretrytime>
 
@@ -1869,31 +1886,47 @@ innd closes it.  The default value is C<3600> (an hour).
 
 =item I<rlimitnofile>
 
-The maximum number of file descriptors that innd(8) or innfeed(8) can
-have open at once.  If innd(8) or innfeed(8) attempts to open more file
-descriptors than this value, it is possible the program may throttle or
-otherwise malfunction or suffer reduced functionality.  The number of open
-file descriptors is roughly the maximum number of incoming feeds and outgoing
-batches for innd(8) added to the number of outgoing streams for innfeed(8)
-and, if you are using the tradindexed overview method, the value of the
-I<overcachesize> parameter.  If I<rlimitnofile> is set to a negative value,
-the default limit of the operating system will be used; this will normally be
-adequate on systems other than Solaris.  Nearly all operating systems have
-some hard maximum limit beyond which this value cannot be raised, usually
-either 256, 1024, or 65536.  The default value of this parameter is C<-1>.
+The requested soft limit on the number of file descriptors that innd(8)
+or innfeed(8) can have open at once.  A negative value (the default is
+C<-1>) uses the inherited limit.  The operating system may impose a hard
+limit.
+
+Allow for incoming feeds and outgoing batches in innd(8) and outgoing
+streams in innfeed(8).  With the C<tradindexed> overview method, each
+cache slot also uses two descriptors (see I<overcachesize>).  Running out
+of descriptors can cause innd(8) to throttle.
+
+The largest value you can specify is C<FD_SETSIZE>, usually 1024.
+Higher configured values are ignored with a warning.  B<innd> can use
+only descriptors below C<FD_SETSIZE> for channels.  A higher inherited
+limit still allows other files and programs started by B<innd> to use
+additional descriptors.
+
+On builds with C<FD_SETSIZE> above 5000, B<innd> limits the memory used
+by its channel table.  It normally allocates 5000 entries or the sum of
+I<maxconnections>, the explicit B<-o> count (zero if omitted) and 20,
+whichever is larger, up to the available descriptor range.  When overview
+is enabled with C<tradindexed>, this allocation also reserves two
+descriptors for each usable overview cache slot and two for opening a new
+group before cache eviction.  This allocation caps channel descriptors,
+not the process soft limit.  B<innd> closes an accepted connection whose
+descriptor is outside the table, while ordinary files and programs it
+starts can use the higher descriptors.  A restart with C<ctlinnd xexec innd>
+recalculates the table size from the current configuration and inherited
+limit.
 
 Setting this parameter to C<256> on Solaris systems is
 highly recommended for 32-bit Solaris versions or 32-bit
 applications running on 64-bit Solaris, as well as 64-bit Solaris
 versions prior to 11.0.  See the L<Solaris documentation about file
 descriptors|https://support.oracle.com/knowledge/Sun%20Microsystems/1005979_1.html>
-for more details.
+for more details.  With a limit of C<256> descriptors and the
+C<tradindexed> overview method, set I<overcachesize> to C<64> or less
+to avoid a warning each time a program opens overview for writing.
 
-Note for expert users building INN from sources: if you need to use more than
-C<FD_SETSIZE> file descriptors (as defined in the F<sys/select.h> system
-header, usually defaulting to 1024), you can increase this value for instance
-to C<4096> by rebuilding INN with the C<-DLARGE_FD_SETSIZE=4096> option given
-to the compiler.
+If you need more channels than the system default for C<FD_SETSIZE>
+allows, you can raise it when building INN.  For example, to raise it
+to 4096, pass C<-DLARGE_FD_SETSIZE=4096> to the compiler.
 
 =back
 
