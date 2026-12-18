@@ -6,6 +6,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <syslog.h>
 #include <time.h>
@@ -79,7 +80,6 @@ typedef struct _ARTOVERFIELD {
 
 static bool NukeBadArts;
 static char *ActivePath = NULL;
-static char *HistoryPath = NULL;
 static struct history *History;
 static FILE *Overchan;
 static bool DoOverview;
@@ -136,6 +136,32 @@ GetMessageID(char *p)
 }
 
 /*
+**  Read a line of any length from F into line and return it, nul-terminated
+**  and without its trailing newline, or NULL at end of file or on a read
+**  error (check ferror).  A last line without a newline is ignored, as QIO
+**  does.  QIO is not used for the sorted overview file because it skips
+**  lines longer than QIO_BUFFERSIZE, and innd stores overview data of any
+**  length.
+*/
+static char *
+ReadOverLine(FILE *F, struct buffer *line)
+{
+    char chunk[8192];
+    size_t length;
+
+    buffer_set(line, NULL, 0);
+    while (fgets(chunk, sizeof(chunk), F) != NULL) {
+        length = strlen(chunk);
+        buffer_append(line, chunk, length);
+        if (length > 0 && chunk[length - 1] == '\n') {
+            line->data[line->left - 1] = '\0';
+            return line->data;
+        }
+    }
+    return NULL;
+}
+
+/*
 **  The overview temp file is used to accumulate overview lines as articles are
 **  scanned.  The format is
 **  (1st) newsgroup name\tToken\toverview data.
@@ -156,7 +182,8 @@ FlushOverTmpFile(void)
     int i, pid, fd;
     float f;
     TOKEN token;
-    QIOSTATE *qp;
+    FILE *F;
+    struct buffer *buffer;
     int count;
     char *line, *p;
     char *q = NULL;
@@ -242,7 +269,7 @@ FlushOverTmpFile(void)
     OverTmpPath = NULL;
 
     /* Read sorted lines. */
-    if ((qp = QIOopen(SortedTmpPath)) == NULL) {
+    if ((F = fopen(SortedTmpPath, "r")) == NULL) {
         syswarn("cannot open sorted overview file %s", SortedTmpPath);
         OVclose();
         if (Fork)
@@ -251,15 +278,8 @@ FlushOverTmpFile(void)
             exit(1);
     }
 
-    for (count = 1;; ++count) {
-        line = QIOread(qp);
-        if (line == NULL) {
-            if (QIOtoolong(qp)) {
-                warn("overview line %d is too long", count);
-                continue;
-            } else
-                break;
-        }
+    buffer = buffer_new();
+    for (count = 1; (line = ReadOverLine(F, buffer)) != NULL; ++count) {
         if ((p = strchr(line, '\t')) == NULL
             || (q = strchr(p + 1, '\t')) == NULL
             || (r = strchr(q + 1, '\t')) == NULL) {
@@ -313,7 +333,7 @@ FlushOverTmpFile(void)
         }
     }
     /* Check for errors and close. */
-    if (QIOerror(qp)) {
+    if (ferror(F)) {
         syswarn("cannot read sorted overview file %s", SortedTmpPath);
         OVclose();
         if (Fork)
@@ -321,7 +341,8 @@ FlushOverTmpFile(void)
         else
             exit(1);
     }
-    QIOclose(qp);
+    fclose(F);
+    buffer_free(buffer);
     /* unlink sorted tmp file */
     unlink(SortedTmpPath);
     free(SortedTmpPath);
@@ -899,13 +920,14 @@ main(int argc, char **argv)
     double load[1];
     int i;
     bool val;
-    char *HistoryDir;
+    char *default_history = NULL;
+    char *history_file = NULL;
     char *RebuiltflagPath;
-    char *p;
     char *buff;
     size_t npairs = 0;
     FILE *F;
 
+    umask(NEWSUMASK);
     /* First thing, set up logging and our identity. */
     openlog("makehistory", L_OPENLOG_FLAGS | LOG_PID, LOG_INN_PROG);
     message_program_name = "makehistory";
@@ -913,7 +935,6 @@ main(int argc, char **argv)
     /* Set defaults. */
     if (!innconf_read(NULL))
         exit(1);
-    HistoryPath = concatpath(innconf->pathhistory, INN_PATH_HISTORY);
     ActivePath = concatpath(innconf->pathdb, INN_PATH_ACTIVE);
     TmpDir = innconf->pathtmp;
     RebuiltflagPath = concatpath(innconf->pathrun, INN_PATH_REBUILDOVERVIEW);
@@ -939,7 +960,7 @@ main(int argc, char **argv)
             Fork = true;
             break;
         case 'f':
-            HistoryPath = optarg;
+            history_file = optarg;
             break;
         case 'I':
             Cutofflow = true;
@@ -979,16 +1000,28 @@ main(int argc, char **argv)
     }
 
     if (!NoHistory) {
-        if ((p = strrchr(HistoryPath, '/')) == NULL) {
-            /* Find the default history database directory. */
-            HistoryDir = innconf->pathhistory;
-        } else {
-            *p = '\0';
-            HistoryDir = xstrdup(HistoryPath);
-            *p = '/';
+        const char *dir = innconf->pathhistory;
+        char *slash;
+
+        if (history_file == NULL) {
+            default_history = concatpath(dir, INN_PATH_HISTORY);
+            history_file = default_history;
         }
-        if (chdir(HistoryDir) < 0)
-            sysdie("cannot chdir to %s", HistoryDir);
+        slash = strrchr(history_file, '/');
+        if (*history_file == '\0' || (slash != NULL && slash[1] == '\0'))
+            die("history path '%s' has no filename", history_file);
+        if (slash != NULL) {
+            *slash = '\0';
+            dir = slash == history_file ? "/" : history_file;
+        }
+        if (chdir(dir) < 0)
+            sysdie("cannot chdir to %s", dir);
+        if (slash != NULL) {
+            *slash = '/';
+            /* A relative directory has already been applied by chdir. */
+            if (*history_file != '/')
+                history_file = slash + 1;
+        }
     }
 
     /* Change to the runasuser user and runasgroup group if necessary. */
@@ -1040,8 +1073,9 @@ main(int argc, char **argv)
         if (History == NULL)
             sysdie("cannot create history handle");
         HISctl(History, HISCTLS_NPAIRS, &npairs);
-        if (!HISctl(History, HISCTLS_PATH, HistoryPath))
-            sysdie("cannot open %s", HistoryPath);
+        if (!HISctl(History, HISCTLS_PATH, history_file))
+            sysdie("cannot open %s", history_file);
+        free(default_history);
     }
 
     /*
