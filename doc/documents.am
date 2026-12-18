@@ -89,8 +89,39 @@ doc/man/INN__ovsqlite_client.3pm: $(srcdir)/perl/INN/ovsqlite_client.pm
 	$(make_doc_dir)
 	$(pod_to_man) -s 3pm -n "INN::ovsqlite_client" "$?" > "$(doc_output)"
 
+# Generate these man pages from the POD sources of the text documents.
+# The NAME sections are in man regions to omit them from the text versions.
+pod_man7 = doc/man/inn-checklist.7 \
+    doc/man/inn-external-auth.7 \
+    doc/man/inn-hacking.7 \
+    doc/man/inn-hook-perl.7 \
+    doc/man/inn-hook-python.7 \
+    doc/man/inn-install.7 \
+    doc/man/inn-readme.7
+doc/man/inn-checklist.7: $(srcdir)/doc/pod/checklist.pod
+	$(make_doc_dir)
+	$(pod_to_man) -s 7 -n "INN-CHECKLIST" "$?" > "$(doc_output)"
+doc/man/inn-external-auth.7: $(srcdir)/doc/pod/external-auth.pod
+	$(make_doc_dir)
+	$(pod_to_man) -s 7 -n "INN-EXTERNAL-AUTH" "$?" > "$(doc_output)"
+doc/man/inn-hacking.7: $(srcdir)/doc/pod/hacking.pod
+	$(make_doc_dir)
+	$(pod_to_man) -s 7 -n "INN-HACKING" "$?" > "$(doc_output)"
+doc/man/inn-hook-perl.7: $(srcdir)/doc/pod/hook-perl.pod
+	$(make_doc_dir)
+	$(pod_to_man) -s 7 -n "INN-HOOK-PERL" "$?" > "$(doc_output)"
+doc/man/inn-hook-python.7: $(srcdir)/doc/pod/hook-python.pod
+	$(make_doc_dir)
+	$(pod_to_man) -s 7 -n "INN-HOOK-PYTHON" "$?" > "$(doc_output)"
+doc/man/inn-install.7: $(srcdir)/doc/pod/install.pod
+	$(make_doc_dir)
+	$(pod_to_man) -s 7 -n "INN-INSTALL" "$?" > "$(doc_output)"
+doc/man/inn-readme.7: $(srcdir)/readme.pod
+	$(make_doc_dir)
+	$(pod_to_man) -s 7 -n "INN-README" "$?" > "$(doc_output)"
+
 embedded_manuals = doc/man/delayer.8 doc/man/send-uucp.8 \
     doc/man/perl-nocem.8 doc/man/pgpverify.1 doc/man/mailpost.8 \
     doc/man/INN__Config.3pm doc/man/INN__Utils__Shlock.3pm \
     doc/man/INN__ovsqlite_client.3pm
-documents = $(text_documents) $(pod_man1) $(pod_man3) $(pod_man5) $(pod_man8) $(embedded_manuals)
+documents = $(text_documents) $(pod_man1) $(pod_man3) $(pod_man5) $(pod_man7) $(pod_man8) $(embedded_manuals)

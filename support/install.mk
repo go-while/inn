@@ -10,7 +10,7 @@ INSTDIRS      = $(PATHNEWS) $(PATHBIN) $(PATHAUTH) $(PATHAUTHRESOLV) \
 		$(PATHHTTP) \
 		$(PATHLIB) $(PATHLIBPERL) $(PATHLIBPERL)/INN \
 		$(PATHLIBPERL)/INN/Utils $(PATHDATASHARE) \
-		$(PATHMAN) $(MAN1) $(MAN3) $(MAN3PM) $(MAN5) $(MAN8) \
+		$(PATHMAN) $(MAN1) $(MAN3) $(MAN3PM) $(MAN5) $(MAN7) $(MAN8) \
 		$(PATHSPOOL) \
 		$(PATHTMP) $(PATHARCHIVE) $(PATHARTICLES) $(PATHINCOMING) \
 		$(PATHINBAD) $(PATHTAPE) $(PATHOVERVIEW) $(PATHOUTGOING) \
@@ -204,6 +204,14 @@ SEC5	= active.5 active.times.5 buffindexed.conf.5 control.ctl.5 \
 	ovsqlite.5 passwd.nntp.5 inn-radius.conf.5 readers.conf.5 \
 	storage.conf.5 subscriptions.5
 
+SEC7	= inn-checklist.7 \
+	inn-external-auth.7 \
+	inn-hacking.7 \
+	inn-hook-perl.7 \
+	inn-hook-python.7 \
+	inn-install.7 \
+	inn-readme.7
+
 SEC8	= actmerge.8 actsync.8 archive.8 batcher.8 buffchan.8 ckpasswd.8 \
 	cnfsheadconf.8 cnfsstat.8 controlbatch.8 controlchan.8 ctlinnd.8 \
 	cvtbatch.8 \
@@ -218,7 +226,7 @@ SEC8	= actmerge.8 actsync.8 archive.8 batcher.8 buffchan.8 ckpasswd.8 \
 	scanlogs.8 scanspool.8 send-ihave.8 send-uucp.8 sendinpaths.8 shlock.8 \
 	sm.8 tally.control.8 tdx-util.8 tinyleaf.8 writelog.8
 
-install-manuals: install-man1 install-man3 install-man3pm install-man5 install-man8
+install-manuals: install-man1 install-man3 install-man3pm install-man5 install-man7 install-man8
 
 install-man1:
 	set -e; for M in $(SEC1) ; do \
@@ -263,6 +271,12 @@ install-man5:
 	    $(LN_S) ../man8/perl-nocem.8 $D$(MAN5)/nocem.ctl.5 ; \
 	fi
 
+install-man7:
+	set -e; for M in $(SEC7) ; do \
+	    p=doc/man/$$M; test -f "$$p" || p=$(srcdir)/$$p; \
+	    $(CP_MAN) "$$p" $D$(MAN7)/$$M ; \
+	done
+
 # auth_krb5 is conditionally compiled, so handle it specially.  actsync(8)
 # also covers actsyncd.
 install-man8:
@@ -291,7 +305,7 @@ update-newsfeeds:
 
 update: install-programs install-data
 	@set -e; for dir in $(PATHAUTHPASSWD) $(PATHBIN) $(PATHCONTROL) $(PATHDOC) \
-	        $(PATHETC) $(PATHFILTER) $(PATHINCLUDE)/inn $(MAN1) $(MAN3) $(MAN5) $(MAN8); do \
+	        $(PATHETC) $(PATHFILTER) $(PATHINCLUDE)/inn $(MAN1) $(MAN3) $(MAN5) $(MAN7) $(MAN8); do \
 	    $(PERL) -Tw "$D$(PATHBIN)/innupgrade" "$D$$dir"; \
 	done
 	@if test -f "$D$(PATHBIN)/imapfeed" && test -x "$D$(PATHBIN)/imapfeed"; then \

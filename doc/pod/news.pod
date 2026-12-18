@@ -221,6 +221,13 @@ Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.
 
+=item *
+
+The text documentation which was only installed as plain text files is now
+also installed as man pages in section 7: inn-checklist(7),
+inn-external-auth(7), inn-hacking(7), inn-hook-perl(7), inn-hook-python(7),
+inn-install(7) and inn-readme(7).  The plain text files are still installed.
+
 =back
 
 =head1 Upgrading to 2.7.5

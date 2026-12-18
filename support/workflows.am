@@ -133,7 +133,8 @@ doc-man-install: $(documents)
 	$(install_driver) update-directories
 	$(install_driver) install-manuals
 man_install_sections = doc-man-install-man1 doc-man-install-man3 \
-    doc-man-install-man3pm doc-man-install-man5 doc-man-install-man8
+    doc-man-install-man3pm doc-man-install-man5 doc-man-install-man7 \
+    doc-man-install-man8
 $(man_install_sections): $(documents)
 	$(install_driver) update-directories
 	+@goal=$@; $(install_driver) "$${goal#doc-man-}"
