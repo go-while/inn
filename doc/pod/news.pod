@@ -254,6 +254,12 @@ contact a backup before B<nnrpd> times out.
 
 =item *
 
+B<actsync> can now repair a broken local alias with the corresponding
+remote group type.  Previously it could schedule removal of the local
+group even when it had selected a replacement type.
+
+=item *
+
 Support for old insecure OpenSSL and LibreSSL versions has been dropped.
 You will have to use at least S<OpenSSL 1.1.1> or S<LibreSSL 2.8.0>.  Thanks
 to Roman Donchenko for the code simplification and cleaning.

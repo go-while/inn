@@ -379,6 +379,15 @@ Aliased to a newsgroup that has an error of some kind.
 However, a newsgroup that is equivalent to an ignored newsgroup is not a
 problem.
 
+If a local alias with a missing target, loop or overlong chain matches
+an eligible remote entry, B<actsync> uses the remote type to repair it
+in place.  A replacement alias requires remote alias checking unless B<-k>
+is given.  A type change uses B<ctlinnd changegroup> and keeps the local
+article numbers unless the output format requests remote numbers.  An
+explicitly ignored local alias does not participate in this repair.  If a
+checked replacement alias fails to resolve after filtering, B<actsync>
+stops before printing or executing commands or writing active(5) output.
+
 The default is C<-l 12>: problem newsgroups from both hosts are marked
 as errors.
 

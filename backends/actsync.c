@@ -181,6 +181,7 @@ struct grp {
     int linenum;        /* >0 => active line number, <=0 => not a line */
     int output;         /* 1 => output to produce the merged active file */
     int remove;         /* 1 => remove this group */
+    bool paired;        /* merged with an eligible remote entry */
     char *name;         /* newsgroup name */
     char *hi;           /* high article string */
     char *low;          /* low article string */
@@ -825,6 +826,7 @@ get_active(char *host, int hostid, int *len, struct grp *grp, int *errs)
         cur->linenum = cnt + 1;
         cur->output = 0;
         cur->remove = 0;
+        cur->paired = false;
         cur->name = NULL;
         cur->hi = NULL;
         cur->low = NULL;
@@ -1666,6 +1668,7 @@ merge_grps(struct grp *grp, int grplen, char *host1, char *host2)
              * match host2.  (it may already)
              */
             grp[cur].output = 1;
+            grp[cur].paired = true;
             grp[cur].outhi = (host2_hilow_all ? grp[nxt].hi : grp[cur].hi);
             grp[cur].outlow = (host2_hilow_all ? grp[nxt].low : grp[cur].low);
             grp[cur].outtype = grp[nxt].type;
@@ -1858,6 +1861,89 @@ restore_groups(struct grp *grp, int grplen)
         warn("STATUS: restored %d host1 groups", restored);
 }
 
+/* Only repair an eligible local alias paired with a remote type. */
+static bool
+repair_alias(const struct grp *row)
+{
+    if (!row->paired)
+        return false;
+    if (row->outtype[0] == NF_FLAG_ALIAS && l_host2_flag == NOHOST)
+        return false;
+    return row->ignore == ERROR_NONEQ || row->ignore == ERROR_EQLOOP
+           || row->ignore == ERROR_LONGLOOP;
+}
+
+/* Find the first matching name, then check every copy.  Commands leave
+   ignored local entries alone, whereas active output must include the
+   target explicitly.  A removal leaves only a selected replacement. */
+static const char *
+merged_type(const struct grp *grp, int count, const char *name)
+{
+    const struct grp *selected = NULL;
+    const char *ignored = NULL;
+    bool removed = false;
+    int low = 0, high = count;
+
+    while (low < high) {
+        int mid = low + (high - low) / 2;
+
+        if (strcmp(grp[mid].name, name) < 0)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    for (; low < count && strcmp(grp[low].name, name) == 0; low++) {
+        const struct grp *row = &grp[low];
+
+        if (row->remove) {
+            removed = true;
+        } else if (row->output) {
+            if (selected != NULL)
+                return NULL;
+            selected = row;
+        } else if (o_flag != OUTPUT_ACTIVE && row->hostid == HOSTID1
+                   && (row->ignore & CHECK_BORK) && !IS_ERROR(row->ignore)) {
+            ignored = row->type;
+        } else if (o_flag != OUTPUT_ACTIVE && row->hostid == HOSTID1
+                   && (row->ignore & CHECK_IGNORE)
+                   && !(row->ignore
+                        & ~(CHECK_IGNORE | ERROR_NONEQ | ERROR_EQLOOP
+                            | ERROR_LONGLOOP))) {
+            /* An ignored alias may resolve through another repair. */
+            ignored = row->type;
+        }
+    }
+    if (selected == NULL)
+        return removed ? NULL : ignored;
+    /* Only a newgroup command recreates a name after rmgroup. */
+    if (removed && o_flag != OUTPUT_ACTIVE && selected->hostid != HOSTID2)
+        return NULL;
+    return selected->outtype;
+}
+
+/* An alias that resolves remotely can lose its target to -i or -T.
+   Recheck replacements against the final rows before any output. */
+static void
+check_repairs(const struct grp *grp, int count)
+{
+    int i, depth;
+
+    for (i = 0; i < count; i++) {
+        const char *type;
+
+        if (!repair_alias(&grp[i]))
+            continue;
+        type = grp[i].outtype;
+        for (depth = 0; type[0] == NF_FLAG_ALIAS; depth++) {
+            if (depth == EQ_LOOP)
+                die("cannot repair alias %s: loop or long chain", grp[i].name);
+            type = merged_type(grp, count, type + 1);
+            if (type == NULL)
+                die("cannot repair alias %s: no unique target", grp[i].name);
+        }
+    }
+}
+
 /*
  * output_grps - output the result of the merge
  *
@@ -1925,6 +2011,7 @@ output_grps(struct grp *grp, int grplen)
 
     if (o_flag == OUTPUT_ACTIVE && host1_ign_print)
         restore_groups(grp, grplen);
+    check_repairs(grp, grplen);
 
     /* sort by active file order if active style output (-a) */
     if (o_flag == OUTPUT_ACTIVE) {
@@ -2218,7 +2305,7 @@ output_grps(struct grp *grp, int grplen)
 static void
 error_mark(struct grp *grp, int grplen, int hostid)
 {
-    int i;
+    int i, j, end = 0;
     int errcnt;
 
     /* firewall */
@@ -2231,6 +2318,21 @@ error_mark(struct grp *grp, int grplen, int hostid)
         /* skip if not from hostid */
         if (grp[i].hostid != hostid) {
             continue;
+        }
+
+        /* Rows are sorted by name and then by host. */
+        if (i >= end) {
+            for (end = i + 1; end < grplen && grp[end].hostid == hostid
+                              && strcmp(grp[i].name, grp[end].name) == 0;
+                 end++)
+                ;
+            /* A removal by name would undo the selected repair. */
+            for (j = i; j < end && !repair_alias(&grp[j]); j++)
+                ;
+            if (j < end) {
+                i = end - 1;
+                continue;
+            }
         }
 
         /* mark for removal if an error group not already removed */
