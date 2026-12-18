@@ -623,11 +623,13 @@ sub innfeed_conf {
                 'input-file'             => 'path',
                 'pid-file'               => 'path',
                 'debug-level'            => 'number',
+                'debug-file'             => 'path',
                 'debug-shrinking'        => 'boolean',
                 'initial-sleep'          => 'number',
                 'fast-exit'              => 'boolean',
                 'use-mmap'               => 'boolean',
                 'log-file'               => 'path',
+                'snapshot-file'          => 'path',
                 'log-time-format'        => 'string',
                 'backlog-directory'      => 'path',
                 'backlog-highwater'      => 'number',
@@ -645,12 +647,6 @@ sub innfeed_conf {
                 'initial-reconnect-time' => 'number',
                 'max-reconnect-time'     => 'number',
                 'stdio-fdmax'            => 'number',
-                'deliver-authname'       => 'string',
-                'deliver-password'       => 'string',
-                'deliver-username'       => 'string',
-                'deliver-realm'          => 'string',
-                'deliver-rcpt-to'        => 'string',
-                'deliver-to-header'      => 'string',
             },
             'group' => {},
             'peer'  => {
@@ -1172,7 +1168,7 @@ my @newsbin_public = qw(
 );
 my @newsbin_private = qw(
     buffindexed_d cnfsheadconf ctlinnd expire expireover expirerm gencancel
-    hissqlite-convert hissqlite-util imapfeed inncheck innfeed
+    hissqlite-convert hissqlite-util inncheck innfeed
     innstat innupgrade innwatch makedbz makehistory
     mod-active news.daily ovdb_init ovdb_monitor ovdb_server ovdb_stat
     overchan ovsqlite-server ovsqlite-util procbatch prunehistory rc.news

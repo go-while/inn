@@ -58,16 +58,11 @@ bool useMMap = true; /* Even if !HAVE_MMAP.  Only used when innfeed is given
                       * which is a fairly rare use case. */
 void (*gPrintInfo)(void);
 char *dflTapeDir;
-/* these are used by imapfeed */
-char *deliver_username = NULL;
-char *deliver_authname = NULL;
-char *deliver_password = NULL;
-char *deliver_realm = NULL;
-const char *deliver_rcpt_to = "+%s";
-char *deliver_to_header = NULL;
 
 /* privates */
 static char *logFile;
+static char *debugFile;
+static char *snapshotFile;
 static char *newsspool;
 
 static void sigemt(int sig);
@@ -99,6 +94,13 @@ static char *lopt = NULL;
 static bool eopt = false;
 static int elimit = 0;
 
+/*
+**  The hostaddr test renames main.  -Wmissing-prototypes exempts only main.
+*/
+#ifdef main
+int main(int argc, char **argv);
+#endif
+
 int
 main(int argc, char **argv)
 {
@@ -111,10 +113,12 @@ main(int argc, char **argv)
     time_t now = theTime();
     char dateString[30];
     char *copt = NULL;
-    char *debugFile;
+    char *end;
+    unsigned long maxBytes = 0;
     bool checkConfig = false;
     bool val;
 
+    umask(NEWSUMASK);
     timeToString(now, dateString, sizeof(dateString));
 
     message_program_name = strrchr(argv[0], '/');
@@ -190,7 +194,13 @@ main(int argc, char **argv)
             break;
 
         case 'o':
-            artSetMaxBytesInUse(atoi(optarg));
+            errno = 0;
+            maxBytes = strtoul(optarg, &end, 10);
+            if (!isdigit((unsigned char) *optarg) || *end != '\0' || errno != 0
+                || maxBytes == 0 || (unsigned int) maxBytes != maxBytes) {
+                fprintf(stderr, "Illegal value for -o option\n");
+                usage(1);
+            }
             break;
 
         case 'p':
@@ -225,6 +235,9 @@ main(int argc, char **argv)
             usage(1);
         }
     }
+
+    if (maxBytes > 0)
+        artSetMaxBytesInUse((unsigned int) maxBytes);
 
     argc -= optind;
     argv += optind;
@@ -341,10 +354,9 @@ main(int argc, char **argv)
     } else if (!rval)
         exit(1);
 
-    debugFile = concatpath(innconf->pathlog, DEBUG_FILE);
+    /* An existing debug-file is the same as -d 1. */
     if (loggingLevel == 0 && fileExistsP(debugFile))
         loggingLevel = 1;
-    free(debugFile);
 
     if (logFile == NULL && !isatty(fileno(stderr)))
         logFile = concatpath(innconf->pathlog, LOG_FILE);
@@ -686,19 +698,19 @@ writePidFile(void)
 static void
 gprintinfo(void)
 {
-    char *snapshotFile;
     FILE *fp;
     char nowString[30];
     time_t now = theTime();
 
-    snapshotFile = concatpath(innconf->pathlog, SNAPSHOT_FILE);
+    /* The configuration file has not been read yet. */
+    if (snapshotFile == NULL)
+        snapshotFile = concatpath(innconf->pathlog, SNAPSHOT_FILE);
+
     fp = fopen(snapshotFile, "a");
     if (fp == NULL) {
         syswarn("ME fopen %s", snapshotFile);
-        free(snapshotFile);
         return;
     }
-    free(snapshotFile);
 
 #if defined(HAVE_SETBUFFER)
     setbuffer(fp, NULL, 0);
@@ -780,40 +792,23 @@ mainConfigLoadCbk(void *data)
         free(p);
     }
 
+    free(debugFile);
+    if (getString(topScope, "debug-file", &p, NO_INHERIT)) {
+        debugFile = concatpath(innconf->pathlog, p);
+        free(p);
+    } else
+        debugFile = concatpath(innconf->pathlog, DEBUG_FILE);
+
+    free(snapshotFile);
+    if (getString(topScope, "snapshot-file", &p, NO_INHERIT)) {
+        snapshotFile = concatpath(innconf->pathlog, p);
+        free(p);
+    } else
+        snapshotFile = concatpath(innconf->pathlog, SNAPSHOT_FILE);
+
     if (getString(topScope, "log-time-format", &p, NO_INHERIT)) {
         free(timeToStringFormat);
         timeToStringFormat = p;
-    }
-
-    /* For imap/lmtp delivering */
-    if (getString(topScope, "deliver-username", &p, NO_INHERIT)) {
-        deliver_username = p;
-        /* don't need to free */
-    }
-
-    if (getString(topScope, "deliver-authname", &p, NO_INHERIT)) {
-        deliver_authname = p;
-        /* don't need to free */
-    }
-
-    if (getString(topScope, "deliver-password", &p, NO_INHERIT)) {
-        deliver_password = p;
-        /* don't need to free */
-    }
-
-    if (getString(topScope, "deliver-realm", &p, NO_INHERIT)) {
-        deliver_realm = p;
-        /* don't need to free */
-    }
-
-    if (getString(topScope, "deliver-rcpt-to", &p, NO_INHERIT)) {
-        deliver_rcpt_to = p;
-        /* don't need to free */
-    }
-
-    if (getString(topScope, "deliver-to-header", &p, NO_INHERIT)) {
-        deliver_to_header = p;
-        /* don't need to free */
     }
 
     return 1;
@@ -919,10 +914,14 @@ mainCleanup(void)
     free((void *) configFile);
     free((void *) pidFile);
     free(logFile);
+    free(debugFile);
+    free(snapshotFile);
     free(newsspool);
     configFile = NULL;
     pidFile = NULL;
     logFile = NULL;
+    debugFile = NULL;
+    snapshotFile = NULL;
     newsspool = NULL;
 }
 
