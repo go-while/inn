@@ -136,45 +136,45 @@ typedef struct _HDRCONTENT {
 /*
 **  A way to index into the header table.
 */
-#define HDR_FOUND(_x)         (hc[(_x)].Length > 0)
-#define HDR_LASTCHAR_SAVE(_x) hc[(_x)].LastChar = hc[(_x)].Value[hc[_x].Length]
-#define HDR_PARSE_START(_x)   hc[(_x)].Value[hc[_x].Length] = '\0'
-#define HDR(_x)               (hc[(_x)].Value)
+#define HDR_FOUND(_x)                     (hc[(_x)].Length > 0)
+#define HDR_LASTCHAR_SAVE(_x)             hc[(_x)].LastChar = hc[(_x)].Value[hc[_x].Length]
+#define HDR_PARSE_START(_x)               hc[(_x)].Value[hc[_x].Length] = '\0'
+#define HDR(_x)                           (hc[(_x)].Value)
 /* HDR_LEN does not includes trailing "\r\n" */
-#define HDR_LEN(_x)           (hc[(_x)].Length)
-#define HDR_PARSE_END(_x)     hc[(_x)].Value[hc[_x].Length] = hc[(_x)].LastChar
+#define HDR_LEN(_x)                       (hc[(_x)].Length)
+#define HDR_PARSE_END(_x)                 hc[(_x)].Value[hc[_x].Length] = hc[(_x)].LastChar
 
 
-#define HDR__APPROVED         0
-#define HDR__CONTROL          1
-#define HDR__DATE             2
-#define HDR__DISTRIBUTION     3
-#define HDR__EXPIRES          4
-#define HDR__FROM             5
-#define HDR__LINES            6
-#define HDR__MESSAGE_ID       7
-#define HDR__NEWSGROUPS       8
-#define HDR__PATH             9
-#define HDR__REPLY_TO         10
-#define HDR__SENDER           11
-#define HDR__SUBJECT          12
-#define HDR__SUPERSEDES       13
-#define HDR__BYTES            14
-#define HDR__ALSOCONTROL      15
-#define HDR__REFERENCES       16
-#define HDR__XREF             17
-#define HDR__KEYWORDS         18
-#define HDR__XTRACE           19
-#define HDR__DATERECEIVED     20
-#define HDR__POSTED           21
-#define HDR__POSTINGVERSION   22
-#define HDR__RECEIVED         23
-#define HDR__RELAYVERSION     24
-#define HDR__NNTPPOSTINGHOST  25
-#define HDR__FOLLOWUPTO       26
-#define HDR__ORGANIZATION     27
-#define HDR__CONTENTTYPE      28
-#define HDR__CONTENTBASE      29
+#define HDR__APPROVED                     0
+#define HDR__CONTROL                      1
+#define HDR__DATE                         2
+#define HDR__DISTRIBUTION                 3
+#define HDR__EXPIRES                      4
+#define HDR__FROM                         5
+#define HDR__LINES                        6
+#define HDR__MESSAGE_ID                   7
+#define HDR__NEWSGROUPS                   8
+#define HDR__PATH                         9
+#define HDR__REPLY_TO                     10
+#define HDR__SENDER                       11
+#define HDR__SUBJECT                      12
+#define HDR__SUPERSEDES                   13
+#define HDR__BYTES                        14
+#define HDR__ALSOCONTROL                  15
+#define HDR__REFERENCES                   16
+#define HDR__XREF                         17
+#define HDR__KEYWORDS                     18
+#define HDR__XTRACE                       19
+#define HDR__DATERECEIVED                 20
+#define HDR__POSTED                       21
+#define HDR__POSTINGVERSION               22
+#define HDR__RECEIVED                     23
+#define HDR__RELAYVERSION                 24
+#define HDR__NNTPPOSTINGHOST              25
+#define HDR__FOLLOWUPTO                   26
+#define HDR__ORGANIZATION                 27
+#define HDR__CONTENTTYPE                  28
+#define HDR__CONTENTBASE                  29
 #define HDR__CONTENTDISPOSITION           30
 #define HDR__XNEWSREADER                  31
 #define HDR__XMAILER                      32
@@ -310,6 +310,7 @@ enum channel_state {
     CSgotlargearticle,
     CSnoarticle,
     CSeatarticle,
+    CSdiscardarticle,
     CSeatcommand,
     CSgetxbatch,
     CScancel
@@ -381,14 +382,16 @@ typedef struct _CHANNEL {
     unsigned long BadReads;
     unsigned long BlockedWrites;
     unsigned int BadCommands;
-    time_t LastActive;
+    time_t LastActive;     /* Wall time for status output. */
+    time_t LastActiveTick; /* Elapsed seconds for inactivity checks. */
     time_t NextLog;
     struct sockaddr_storage Address;
     innd_callback_func Reader;
     innd_callback_func WriteDone;
-    time_t Waketime;
-    time_t Started;
-    time_t Started_checkpoint;
+    time_t WakeTick;
+    time_t Started;        /* Wall time for the channel creation date. */
+    time_t StartedTick;    /* Elapsed seconds at creation. */
+    time_t CheckpointTick; /* Start of the current reporting interval. */
     innd_callback_func Waker;
     void *Argument;
     void *Event;
@@ -400,13 +403,16 @@ typedef struct _CHANNEL {
     struct _WIP *PrecommitWIP[PRECOMMITCACHESIZE];
     int PrecommitiCachenext;
     int XBatchSize;
-    int LargeArtSize;
+    unsigned long long LargeArtSize;
+    char *LargeArtMessageID;
+    char *LargeArtFeedsite;
     int LargeCmdSize;
-    int ActiveCnx;
+    char *PeerLabel; /* Owned label of a connection subject to a limit. */
     int MaxCnx;
-    int HoldTime;
-    time_t ArtBeg;
+    int64_t HoldUntil; /* Hold deadline in milliseconds, or zero. */
+    time_t ArtBeg;     /* Elapsed seconds when the article transfer began */
     int ArtMax;
+    bool ArtActive;    /* Whether an article transfer is in progress */
     size_t Start;      /* where current cmd/article starts
                           it indicates offset from bp->Data */
     size_t Next;       /* next pointer to read
@@ -532,6 +538,7 @@ typedef struct _SITE {
     int Process;
     pid_t pid;
     size_t Flushpoint;
+    size_t RetryOffset; /* Bytes queued at the last failed reopen. */
     struct buffer Buffer;
     bool Buffered;
     char **Originator;
@@ -572,7 +579,7 @@ typedef struct _WIP {
                           this saves us from having to allocate
                           and deallocate memory a lot, and also
                           means lookups are faster. */
-    time_t Timestamp;  /* Time we last looked at this MessageID */
+    time_t StartTick;  /* Elapsed seconds when the offer arrived */
     CHANNEL *Chan;     /* Channel that this message is associated
                           with */
     struct _WIP *Next; /* Next item in this bucket */
@@ -717,17 +724,23 @@ extern bool ARTreadschema(void);
 extern const char *ARTreadarticle(char *files);
 extern char *ARTreadheader(char *files);
 extern bool ARTpost(CHANNEL *cp);
+extern bool ARTassignnumbers(ARTDATA *data);
 extern void ARTcancel(const ARTDATA *data, const char *MessageID,
                       bool Trusted);
 extern void ARTclose(void);
 extern void ARTsetup(void);
 extern void ARTprepare(CHANNEL *cp);
 extern void ARTparse(CHANNEL *cp);
+extern void ARTpreparelogreject(CHANNEL *cp);
 extern void ARTlogreject(CHANNEL *cp, const char *text);
+extern void ARTlogrejectsaved(CHANNEL *cp, const char *messageid,
+                              const char *feedsite, const char *text);
 extern void ARTreject(Reject_type, CHANNEL *);
 
+extern bool CHANreading(CHANNEL *cp);
 extern bool CHANsleeping(CHANNEL *cp);
 extern bool CHANsystemdsa(CHANNEL *cp);
+extern bool CHANaccept(int fd, const char *where);
 extern CHANNEL *CHANcreate(int fd, enum channel_type type,
                            enum channel_state state, innd_callback_func reader,
                            innd_callback_func write_done);
@@ -735,17 +748,23 @@ extern CHANNEL *CHANiter(int *ip, enum channel_type type);
 extern CHANNEL *CHANfromdescriptor(int fd);
 extern char *CHANname(CHANNEL *cp);
 extern int CHANreadtext(CHANNEL *cp);
+extern void CHANactivity(CHANNEL *cp);
+extern time_t CHANtick(void);
+extern time_t CHANidle(const CHANNEL *cp);
+extern time_t CHANwaketime(const CHANNEL *cp);
 extern void CHANclose(CHANNEL *cp, const char *name);
 extern void CHANreadloop(void) __attribute__((__noreturn__));
 extern void CHANsetup(int count);
 extern void CHANshutdown(void);
+extern int CHANtablesize(int fdlimit, int selectlimit);
 extern void CHANtracing(CHANNEL *cp, bool flag);
-extern void CHANcount_active(CHANNEL *cp);
+extern void CHANacceptfailed(CHANNEL *cp, const char *reader);
+extern bool CHANadmit(CHANNEL *cp, const char *label, int maximum, int hold);
 
 extern void RCHANadd(CHANNEL *cp);
 extern void RCHANremove(CHANNEL *cp);
 
-extern void SCHANadd(CHANNEL *cp, time_t wake, void *event,
+extern void SCHANadd(CHANNEL *cp, time_t delay, void *event,
                      innd_callback_func waker, void *arg);
 extern void SCHANremove(CHANNEL *cp);
 extern void SCHANwakeup(void *event);
@@ -788,6 +807,8 @@ extern bool NGrenumber(NEWSGROUP *ngp);
 extern bool NGlowmark(NEWSGROUP *ngp, long lomark);
 
 extern void NCclearwip(CHANNEL *cp);
+extern bool NCdiscardarticle(CHANNEL *cp);
+extern void NCloglargearticle(CHANNEL *cp);
 extern void NCclose(void);
 extern void NCsetup(void);
 extern void NCwritereply(CHANNEL *cp, const char *text);
@@ -812,9 +833,9 @@ extern bool RCnolimit(CHANNEL *cp);
 extern bool RCauthorized(CHANNEL *cp, char *pass);
 extern int RCcanpost(CHANNEL *cp, char *group);
 extern char *RChostname(const CHANNEL *cp);
-extern char *RClabelname(CHANNEL *cp);
 extern void RCclose(void);
 extern void RChandoff(int fd, HANDOFF h);
+extern void RCaccept(int fd, const struct sockaddr_storage *remote);
 extern void RCreadlist(void);
 extern void RCsetup(void);
 

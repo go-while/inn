@@ -27,6 +27,7 @@
 #    endif
 #    include <sys/stat.h>
 
+#    include "portable/clock.h"
 #    include "portable/setproctitle.h"
 #    include "portable/socket.h"
 #    ifdef HAVE_UNIX_DOMAIN_SOCKETS
@@ -38,11 +39,12 @@
 #    include "inn/fdflag.h"
 #    include "inn/innconf.h"
 #    include "inn/libinn.h"
+#    include "inn/sqlite-helper.h"
 #    include "inn/storage.h"
 #    include "inn/xmalloc.h"
 
-#    include "sql-init.h"
-#    include "sql-main.h"
+#    include "storage/ovsqlite/sql-init.h"
+#    include "storage/ovsqlite/sql-main.h"
 
 #    define OVSQLITE_DB_FILE           "ovsqlite.db"
 #    define OVSQLITE_BUSY_TIMEOUT_MS   999999999
@@ -109,6 +111,7 @@ static ovsqlite_port port;
 
 static char *pidfile = NULL;
 static int listensock = -1;
+static struct timeval next_accept;
 static int maxsock = -1;
 static client_t *clients = NULL;
 static size_t client_capacity, client_count;
@@ -179,6 +182,13 @@ timeval_difference(struct timeval a, struct timeval b)
     result.tv_usec = a.tv_usec - b.tv_usec;
     timeval_normalise(&result);
     return result;
+}
+
+static bool
+timeval_before(struct timeval a, struct timeval b)
+{
+    return a.tv_sec < b.tv_sec
+           || (a.tv_sec == b.tv_sec && a.tv_usec < b.tv_usec);
 }
 
 static void
@@ -365,7 +375,7 @@ load_config(void)
     struct config_group *top;
     double timelimit;
 
-    if (strcmp(innconf->ovmethod, "ovsqlite"))
+    if (innconf->ovmethod == NULL || strcmp(innconf->ovmethod, "ovsqlite"))
         die("ovmethod not set to ovsqlite in inn.conf");
     path = concatpath(innconf->pathetc, "ovsqlite.conf");
     top = config_parse_file(path);
@@ -500,7 +510,7 @@ unpack_length(z_stream *stream)
     walk = stream->next_in;
     c = *walk++;
     lenlen = 1;
-    while (c & (1U << (8 - lenlen)))
+    while (lenlen <= 5 && (c & (1U << (8 - lenlen))))
         lenlen++;
     if (lenlen > 5 || lenlen > stream->avail_in)
         return ~0U;
@@ -578,8 +588,8 @@ enable_wal(void)
     bool have_mode = false;
     int status;
 
-    status = sqlite3_prepare_v2(connection, "pragma journal_mode = 'WAL';",
-                                -1, &stmt, NULL);
+    status = sqlite3_prepare_v2(connection, "pragma journal_mode = 'WAL';", -1,
+                                &stmt, NULL);
     if (status != SQLITE_OK) {
         warn("cannot enable WAL mode: %s", sqlite3_errmsg(connection));
         return false;
@@ -614,6 +624,21 @@ enable_wal(void)
              " the server instead of the database",
              mode);
     return true;
+}
+
+/* Check that WAL mode works beside the database before switching it to WAL
+   mode (see sqlite_helper_wal_probe). */
+static bool
+wal_probe(void)
+{
+    char reason[1024];
+    bool ok;
+
+    ok = sqlite_helper_wal_probe(connection, reason, sizeof reason);
+    if (!ok)
+        warn("cannot use WAL mode for %s (%s); using a rollback journal",
+             sqlite3_db_filename(connection, "main"), reason);
+    return ok;
 }
 
 static void
@@ -687,6 +712,7 @@ open_db(void)
         if (sqlite3_db_readonly(connection, "main"))
             die("cannot get write access to the database");
     }
+    free(path);
     status =
         sqlite_helper_init(&sql_main_helper, (sqlite3_stmt **) &sql_main,
                            connection, SQLITE_PREPARE_PERSISTENT, &errmsg);
@@ -760,13 +786,19 @@ open_db(void)
             sqlite3_free(errmsg);
         }
     }
+    /* Never switch the real database to WAL mode where WAL does not work:
+       it would be left unreadable.  Use a rollback journal there, as with
+       walmode set to false.  A database already in WAL mode has just been
+       read through its shared memory and is used as before; this check
+       cannot repair one left in WAL mode where WAL does not work. */
+    if (use_wal && !sqlite_helper_in_wal(connection) && !wal_probe())
+        use_wal = false;
     if (use_wal) {
         /* As before, leave the synchronous setting alone when the journal
            mode pragma itself failed. */
         if (enable_wal()) {
-            status = sqlite3_exec(connection,
-                                  "pragma synchronous = 'NORMAL';", 0, NULL,
-                                  &errmsg);
+            status = sqlite3_exec(connection, "pragma synchronous = 'NORMAL';",
+                                  0, NULL, &errmsg);
             if (status != SQLITE_OK) {
                 warn("cannot set synchronous mode: %s", errmsg);
                 sqlite3_free(errmsg);
@@ -808,9 +840,22 @@ close_db(void)
                    checkpointed, wal_frames);
         }
     } else {
+        const char *mode;
         int status;
 
+        /* The pragma returns the journal mode in effect as a row first.
+           SQLite keeps the old mode without an error when it cannot change
+           it. */
         status = sqlite3_step(sql_main.delete_journal);
+        if (status == SQLITE_ROW) {
+            mode =
+                (const char *) sqlite3_column_text(sql_main.delete_journal, 0);
+            if (mode == NULL || strcmp(mode, "delete") != 0)
+                notice("failed to delete the rollback journal: journal mode"
+                       " is %s",
+                       mode != NULL ? mode : "unknown");
+            status = sqlite3_step(sql_main.delete_journal);
+        }
         if (status != SQLITE_DONE)
             notice("failed to delete the rollback journal: %s",
                    sqlite3_errmsg(connection));
@@ -894,7 +939,7 @@ begin_transaction(void)
 
     if (in_transaction && !wal_active)
         return;
-    gettimeofday(&now, NULL);
+    now = inn_deadline_now();
     /* WAL readers use separate connections and cannot see this transaction.
        Keep batching while write requests arrive, but commit after a short
        write-idle interval.  Read-only requests must not postpone this
@@ -2189,18 +2234,30 @@ handle_read(client_t *client)
     unsigned int code;
 
     for (;;) {
-        bool have_size;
         size_t left, want;
         ssize_t got;
         size_t request_size;
 
         left = client->request->left;
-        have_size = left >= 4;
-        if (have_size) {
-            request_size = *(uint32_t *) (void *) client->request->data;
-            want = request_size - left;
+        if (left < sizeof(uint32_t)) {
+            want = sizeof(uint32_t) - left;
         } else {
-            want = 5 - left;
+            uint32_t encoded_size;
+
+            memcpy(&encoded_size, client->request->data, sizeof(encoded_size));
+            request_size = encoded_size;
+            if (request_size < 5) {
+                simple_response(client, response_bad_request);
+                return;
+            }
+            if (request_size >= 0x100000) {
+                simple_response(client, response_oversized);
+                return;
+            }
+            if (left >= request_size)
+                break;
+            buffer_resize(client->request, request_size);
+            want = request_size - left;
         }
         got = read(client->sock, client->request->data + left, want);
         if (got == -1) {
@@ -2220,20 +2277,6 @@ handle_read(client_t *client)
         client->request->left = left += got;
         if ((size_t) got < want)
             return;
-        if (have_size)
-            break;
-        request_size = *(uint32_t *) (void *) client->request->data;
-        if (request_size < 5) {
-            simple_response(client, response_bad_request);
-            return;
-        }
-        if (request_size >= 0x100000) {
-            simple_response(client, response_oversized);
-            return;
-        }
-        if (left >= request_size)
-            break;
-        buffer_resize(client->request, request_size);
     }
     FD_CLR(client->sock, &read_fds);
     code = start_request(client);
@@ -2262,8 +2305,21 @@ handle_accept(void)
 
     salen = sizeof sa;
     sock = accept(listensock, (struct sockaddr *) &sa, &salen);
-    if (sock == -1)
+    if (sock == -1) {
+        if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS
+            || errno == ENOMEM) {
+            syswarn("cannot accept connection");
+            next_accept = inn_deadline_now();
+            next_accept.tv_sec++;
+        }
         return;
+    }
+    /* Accepted sockets need not inherit the listener's nonblocking mode. */
+    if (!fdflag_nonblocking(sock, true)) {
+        syswarn("cannot set client socket nonblocking");
+        close(sock);
+        return;
+    }
     add_client(sock);
 }
 
@@ -2273,21 +2329,18 @@ mainloop(void)
     while (!terminating) {
         fd_set read_fds_out, write_fds_out;
         int n;
-        struct timeval delta, *nap;
+        struct timeval delta, retry, *nap;
         client_t *client;
 
         if (in_transaction) {
-            struct timeval now;
+            struct timeval now = inn_deadline_now();
 
-            gettimeofday(&now, NULL);
             delta = timeval_difference(next_commit, now);
             if (wal_active) {
                 struct timeval idle_delta;
 
                 idle_delta = timeval_difference(next_idle_commit, now);
-                if (idle_delta.tv_sec < delta.tv_sec
-                    || (idle_delta.tv_sec == delta.tv_sec
-                        && idle_delta.tv_usec < delta.tv_usec))
+                if (timeval_before(idle_delta, delta))
                     delta = idle_delta;
             }
             if (delta.tv_sec < 0 || delta.tv_usec < 0
@@ -2304,6 +2357,20 @@ mainloop(void)
         }
         read_fds_out = read_fds;
         write_fds_out = write_fds;
+
+        /* A connection can stay queued after accept fails.  Pause only the
+           listener, keeping any earlier transaction deadline. */
+        if (next_accept.tv_sec != 0) {
+            struct timeval now = inn_deadline_now();
+
+            retry = timeval_difference(next_accept, now);
+            if (retry.tv_sec > 0 || retry.tv_usec > 0) {
+                FD_CLR(listensock, &read_fds_out);
+                if (nap == NULL || timeval_before(retry, *nap))
+                    nap = &retry;
+            } else
+                next_accept.tv_sec = 0;
+        }
         n = select(maxsock + 1, &read_fds_out, &write_fds_out, NULL, nap);
         if (n <= 0)
             continue;
@@ -2337,6 +2404,7 @@ main(int argc, char **argv)
 {
     bool debug = false;
 
+    umask(NEWSUMASK);
     setproctitle_init(argc, argv);
     message_program_name = "ovsqlite-server";
     for (;;) {

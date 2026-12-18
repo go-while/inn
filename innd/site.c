@@ -63,10 +63,9 @@ SITEspool(SITE *sp, CHANNEL *cp)
     }
     if (togo != NULL)
         free(togo);
-    if (!isvalidfd(i)) {
+    if (CHANfromdescriptor(i) == NULL) {
         syslog(L_ERROR,
-               "%s cant SITEspool: file descriptor %d too high (see "
-               "rlimitnofile in inn.conf)",
+               "%s cant SITEspool: file descriptor %d outside channel table",
                sp->Name, i);
         close(i);
         return false;
@@ -229,6 +228,20 @@ SITECHANbilge(SITE *sp)
     return true;
 }
 
+/* Reopen a buffered file feed.  After a failure, wait for another
+   flush point's worth of data before the next automatic attempt.
+   An explicit flush always retries immediately. */
+static bool
+SITEunbuffer(SITE *sp)
+{
+    if (!SITEsetup(sp) || sp->Buffered) {
+        sp->RetryOffset = sp->Buffer.left;
+        return false;
+    }
+    sp->RetryOffset = 0;
+    return true;
+}
+
 /*
 **  Check if we need to write out the site's buffer.  If we're buffered
 **  or the feed is backed up, this gets a bit complicated.
@@ -241,14 +254,12 @@ SITEflushcheck(SITE *sp, struct buffer *bp)
 
     /* If we're buffered, and we hit the flushpoint, do an LRU. */
     if (sp->Buffered) {
-        if (bp->left < sp->Flushpoint)
+        if (bp->left - sp->RetryOffset < sp->Flushpoint)
             return;
         while (SITEcount >= MaxOutgoing)
             SITEbufferoldest();
-        if (!SITEsetup(sp) || sp->Buffered) {
-            syslog(L_ERROR, "%s cant unbuffer %m", sp->Name);
+        if (!SITEunbuffer(sp))
             return;
-        }
         WCHANsetfrombuffer(sp->Channel, bp);
         WCHANadd(sp->Channel);
         /* Reset buffer; data has been moved. */
@@ -289,7 +300,7 @@ SITEflushcheck(SITE *sp, struct buffer *bp)
             WCHANadd(cp);
     }
 
-    cp->LastActive = Now.tv_sec;
+    CHANactivity(cp);
 
     /* If we're a channel that's getting big, see if we need to spool. */
     if (sp->Type == FTfile || sp->StartSpooling == 0 || i < sp->StartSpooling)
@@ -317,7 +328,7 @@ SITEwrite(SITE *sp, const char *text)
     else {
         if (sp->Channel == NULL)
             return;
-        sp->Channel->LastActive = Now.tv_sec;
+        CHANactivity(sp->Channel);
         bp = &sp->Channel->Out;
     }
     buffer_append(bp, PREFIX, strlen(PREFIX));
@@ -325,6 +336,64 @@ SITEwrite(SITE *sp, const char *text)
     buffer_append(bp, "\n", 1);
     if (sp->Channel != NULL)
         WCHANadd(sp->Channel);
+}
+
+
+/* Unfold a single-line W item by removing the CRLF before continuation
+   whitespace.  Replace other runs of CR or LF with one space so adjacent
+   words stay separate. */
+static void
+SITEappendfield(struct buffer *bp, const char *text, size_t length)
+{
+    size_t i, start;
+
+    for (i = 0, start = 0; i < length;) {
+        if (text[i] != '\r' && text[i] != '\n') {
+            i++;
+            continue;
+        }
+        if (i > start)
+            buffer_append(bp, text + start, i - start);
+        if (text[i] == '\r' && i + 2 < length && text[i + 1] == '\n'
+            && ISWHITE(text[i + 2])) {
+            i += 2;
+        } else {
+            do {
+                i++;
+            } while (i < length && (text[i] == '\r' || text[i] == '\n'));
+            buffer_append(bp, " ", 1);
+        }
+        start = i;
+    }
+    if (i > start)
+        buffer_append(bp, text + start, i - start);
+}
+
+
+/* Append an article header block for the W flag's H item.  Valid header
+   boundaries are CRLF pairs and become the native LF framing of the feed.
+   Bare CR or LF bytes must not create a new header line or the blank line
+   that terminates the record. */
+static void
+SITEappendheaders(struct buffer *bp, const char *text, size_t length)
+{
+    size_t i, start;
+
+    for (i = 0, start = 0; i < length; i++) {
+        if (text[i] != '\r' && text[i] != '\n')
+            continue;
+        if (i > start)
+            buffer_append(bp, text + start, i - start);
+        if (text[i] == '\r' && i + 1 < length && text[i + 1] == '\n') {
+            buffer_append(bp, "\n", 1);
+            i++;
+        } else {
+            buffer_append(bp, " ", 1);
+        }
+        start = i + 1;
+    }
+    if (i > start)
+        buffer_append(bp, text + start, i - start);
 }
 
 
@@ -381,23 +450,24 @@ SITEwritefromflags(SITE *sp, ARTDATA *Data)
         case FEED_HDR_DISTRIB:
             if (Dirty)
                 buffer_append(bp, ITEMSEP, strlen(ITEMSEP));
-            buffer_append(bp, HDR(HDR__DISTRIBUTION),
-                          HDR_LEN(HDR__DISTRIBUTION));
+            SITEappendfield(bp, HDR(HDR__DISTRIBUTION),
+                            HDR_LEN(HDR__DISTRIBUTION));
             break;
         case FEED_HDR_NEWSGROUP:
             if (Dirty)
                 buffer_append(bp, ITEMSEP, strlen(ITEMSEP));
-            buffer_append(bp, HDR(HDR__NEWSGROUPS), HDR_LEN(HDR__NEWSGROUPS));
+            SITEappendfield(bp, HDR(HDR__NEWSGROUPS),
+                            HDR_LEN(HDR__NEWSGROUPS));
             break;
         case FEED_HEADERS:
             if (Dirty)
                 buffer_append(bp, NL, strlen(NL));
-            buffer_append(bp, Data->Headers.data, Data->Headers.left);
+            SITEappendheaders(bp, Data->Headers.data, Data->Headers.left);
             break;
         case FEED_OVERVIEW:
             if (Dirty)
                 buffer_append(bp, ITEMSEP, strlen(ITEMSEP));
-            buffer_append(bp, Data->Overview.data, Data->Overview.left);
+            SITEappendfield(bp, Data->Overview.data, Data->Overview.left);
             break;
         case FEED_PATH:
             if (Dirty)
@@ -410,15 +480,15 @@ SITEwritefromflags(SITE *sp, ARTDATA *Data)
                     buffer_append(bp, Pathalias.data, Pathalias.used);
             }
             if (Data->Hassamecluster)
-                buffer_append(bp, HDR(HDR__PATH) + Pathcluster.used,
-                              HDR_LEN(HDR__PATH) - Pathcluster.used);
+                SITEappendfield(bp, HDR(HDR__PATH) + Pathcluster.used,
+                                HDR_LEN(HDR__PATH) - Pathcluster.used);
             else
-                buffer_append(bp, HDR(HDR__PATH), HDR_LEN(HDR__PATH));
+                SITEappendfield(bp, HDR(HDR__PATH), HDR_LEN(HDR__PATH));
             break;
         case FEED_REPLIC:
             if (Dirty)
                 buffer_append(bp, ITEMSEP, strlen(ITEMSEP));
-            buffer_append(bp, Data->Replic, Data->ReplicLength);
+            SITEappendfield(bp, Data->Replic, Data->ReplicLength);
             break;
         case FEED_STOREDGROUP:
             if (Dirty)
@@ -450,7 +520,8 @@ SITEwritefromflags(SITE *sp, ARTDATA *Data)
         case FEED_MESSAGEID:
             if (Dirty)
                 buffer_append(bp, ITEMSEP, strlen(ITEMSEP));
-            buffer_append(bp, HDR(HDR__MESSAGE_ID), HDR_LEN(HDR__MESSAGE_ID));
+            SITEappendfield(bp, HDR(HDR__MESSAGE_ID),
+                            HDR_LEN(HDR__MESSAGE_ID));
             break;
         case FEED_FNLNAMES:
             if (sp->FNLnames.left != 0) {
@@ -493,16 +564,39 @@ SITEwritefromflags(SITE *sp, ARTDATA *Data)
 
 
 /*
+**  Format a validated program feed command.  The template is nonliteral by
+**  design, but newsfeeds parsing limits it to at most one string conversion.
+*/
+static int
+SITEformatcommand(char *buffer, size_t size, const char *format,
+                  const char *token)
+{
+    int status;
+
+#if __GNUC__ > 4 || defined(__llvm__) || defined(__clang__)
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Wformat-nonliteral"
+#endif
+    status = snprintf(buffer, size, format, token);
+#if __GNUC__ > 4 || defined(__llvm__) || defined(__clang__)
+#    pragma GCC diagnostic pop
+#endif
+    return status;
+}
+
+
+/*
 **  Send one article to a site.
 */
 void
 SITEsend(SITE *sp, ARTDATA *Data)
 {
     int i;
+    int status;
     char *p;
-    char *temp;
     char buff[BUFSIZ];
     char *argv[MAX_BUILTIN_ARGV];
+    size_t used;
 
     switch (sp->Type) {
     default:
@@ -521,34 +615,36 @@ SITEsend(SITE *sp, ARTDATA *Data)
     case FTprogram:
         /* Set up the argument vector. */
         if (sp->FNLwantsnames) {
-            i = strlen(sp->Param) + sp->FNLnames.left;
-            if (i + (sizeof(TOKEN) * 2) + 3 >= sizeof buff) {
-                syslog(L_ERROR, "%s toolong need %lu for %s", sp->Name,
-                       (unsigned long) (i + (sizeof(TOKEN) * 2) + 3),
-                       sp->Name);
-                break;
-            }
             p = strchr(sp->Param, '*');
             *p = '\0';
-            xasprintf(&temp, "%s%.*s%s", sp->Param, (int) sp->FNLnames.left,
-                      sp->FNLnames.data, &p[1]);
+            status = SITEformatcommand(buff, sizeof(buff), sp->Param,
+                                       Data->TokenText);
             *p = '*';
-#if __GNUC__ > 4 || defined(__llvm__) || defined(__clang__)
-#    pragma GCC diagnostic ignored "-Wformat-nonliteral"
-#endif
-            snprintf(buff, sizeof(buff), temp, Data->TokenText);
-#if __GNUC__ > 4 || defined(__llvm__) || defined(__clang__)
-#    pragma GCC diagnostic warning "-Wformat-nonliteral"
-#endif
-            free(temp);
+            if (status < 0 || (size_t) status >= sizeof(buff)) {
+                syslog(L_ERROR, "%s program command too long", sp->Name);
+                break;
+            }
+            used = (size_t) status;
+            if (sp->FNLnames.left >= sizeof(buff) - used) {
+                syslog(L_ERROR, "%s program command too long", sp->Name);
+                break;
+            }
+            if (sp->FNLnames.left > 0)
+                memcpy(&buff[used], sp->FNLnames.data, sp->FNLnames.left);
+            used += sp->FNLnames.left;
+            status = SITEformatcommand(&buff[used], sizeof(buff) - used, &p[1],
+                                       Data->TokenText);
+            if (status < 0 || (size_t) status >= sizeof(buff) - used) {
+                syslog(L_ERROR, "%s program command too long", sp->Name);
+                break;
+            }
         } else {
-#if __GNUC__ > 4 || defined(__llvm__) || defined(__clang__)
-#    pragma GCC diagnostic ignored "-Wformat-nonliteral"
-#endif
-            snprintf(buff, sizeof(buff), sp->Param, Data->TokenText);
-#if __GNUC__ > 4 || defined(__llvm__) || defined(__clang__)
-#    pragma GCC diagnostic warning "-Wformat-nonliteral"
-#endif
+            status = SITEformatcommand(buff, sizeof(buff), sp->Param,
+                                       Data->TokenText);
+            if (status < 0 || (size_t) status >= sizeof(buff)) {
+                syslog(L_ERROR, "%s program command too long", sp->Name);
+                break;
+            }
         }
 
         if (NeedShell(buff, (const char **) argv,
@@ -619,10 +715,9 @@ SITEstartprocess(SITE *sp)
     }
 #endif
 
-    if (!isvalidfd(pan[PIPE_WRITE])) {
+    if (CHANfromdescriptor(pan[PIPE_WRITE]) == NULL) {
         syslog(L_ERROR,
-               "%s cant pipe: file descriptor %d too high (see rlimitnofile "
-               "in inn.conf)",
+               "%s cant pipe: file descriptor %d outside channel table",
                sp->Name, pan[PIPE_WRITE]);
         close(pan[PIPE_WRITE]);
         close(pan[PIPE_READ]);
@@ -668,8 +763,7 @@ SITEstartprocess(SITE *sp)
     syslog(L_ERROR, "%s cant spawn spooling %m", sp->Name);
     ip = xmalloc(sizeof(int));
     *ip = sp - Sites;
-    SCHANadd(sp->Channel, Now.tv_sec + innconf->chanretrytime, NULL,
-             SITEspoolwake, ip);
+    SCHANadd(sp->Channel, innconf->chanretrytime, NULL, SITEspoolwake, ip);
     return true;
 }
 
@@ -682,6 +776,9 @@ SITEbuffer(SITE *sp)
 {
     struct buffer *bp;
 
+    /* A retry may still be unable to get a channel.  Keep queued records. */
+    if (sp->Buffered)
+        return;
     SITEunlink(sp);
     sp->Buffered = true;
     sp->Channel = NULL;
@@ -735,11 +832,10 @@ SITEsetup(SITE *sp)
         if (SITEcount >= MaxOutgoing)
             SITEbuffer(sp);
         else {
-            sp->Buffered = false;
             fd =
                 open(sp->Param, O_APPEND | O_CREAT | O_WRONLY, BATCHFILE_MODE);
             if (fd < 0) {
-                if (errno == EMFILE) {
+                if (errno == EMFILE || errno == ENFILE) {
                     syslog(L_ERROR, "%s cant open %s %m", sp->Name, sp->Param);
                     SITEbuffer(sp);
                     break;
@@ -749,17 +845,19 @@ SITEsetup(SITE *sp)
                 IOError("site file", oerrno);
                 return false;
             }
-            if (!isvalidfd(fd)) {
+            if (CHANfromdescriptor(fd) == NULL) {
                 syslog(L_ERROR,
-                       "%s cant open %s: file descriptor %d too high (see "
-                       "rlimitnofile in inn.conf)",
+                       "%s cant open %s: file descriptor %d outside channel "
+                       "table",
                        sp->Name, sp->Param, fd);
                 close(fd);
-                return false;
+                SITEbuffer(sp);
+                break;
             }
             SITEmovetohead(sp);
             sp->Channel =
                 CHANcreate(fd, CTfile, CSwriting, SITEreader, SITEwritedone);
+            sp->Buffered = false;
             syslog(L_NOTICE, "%s opened %s", sp->Name, CHANname(sp->Channel));
             WCHANset(sp->Channel, "", 0);
         }
@@ -826,8 +924,8 @@ SITEchanclose(CHANNEL *cp)
             WCHANadd(sp->Channel);
             ip = xmalloc(sizeof(int));
             *ip = sp - Sites;
-            SCHANadd(sp->Channel, Now.tv_sec + innconf->chanretrytime, NULL,
-                     SITEspoolwake, ip);
+            SCHANadd(sp->Channel, innconf->chanretrytime, NULL, SITEspoolwake,
+                     ip);
             break;
         }
 }
@@ -841,7 +939,6 @@ SITEflush(SITE *sp, const bool Restart)
 {
     CHANNEL *cp;
     struct buffer *out;
-    int count;
 
     if (sp->Name == NULL)
         return;
@@ -875,13 +972,17 @@ SITEflush(SITE *sp, const bool Restart)
          * we're buffered we HACK and pretend we have no sites
          * for a moment. */
         if (sp->Buffered) {
-            count = SITEcount;
+            int count = SITEcount;
+            bool opened;
+
             SITEcount = 0;
-            if (!SITEsetup(sp) || sp->Buffered)
-                syslog(L_ERROR, "%s cant unbuffer to flush", sp->Name);
-            else
-                buffer_swap(&sp->Buffer, &sp->Channel->Out);
+            opened = SITEunbuffer(sp);
             SITEcount += count;
+            if (!opened) {
+                syslog(L_ERROR, "%s cant unbuffer to flush", sp->Name);
+                return;
+            }
+            buffer_swap(&sp->Buffer, &sp->Channel->Out);
         }
         break;
     }
@@ -1168,6 +1269,20 @@ SITEdrop(SITE *sp)
 }
 
 
+/* Show the local month, day and time to the minute in ctlinnd output. */
+static void
+SITEinfotime(struct buffer *bp, const char *label, time_t when)
+{
+    struct tm tm;
+    char stamp[32];
+
+    if (localtime_r(&when, &tm) == NULL
+        || strftime(stamp, sizeof(stamp), "%b %e %H:%M", &tm) == 0)
+        strlcpy(stamp, "unknown", sizeof(stamp));
+    buffer_append_sprintf(bp, "%s%s", label, stamp);
+}
+
+
 /*
 **  Append info about the current state of the site to the buffer
 */
@@ -1258,13 +1373,13 @@ SITEinfo(struct buffer *bp, SITE *sp, const bool Verbose)
             buffer_append_sprintf(bp, "\tSpooling to \"%s\"\n", sp->SpoolName);
         cp = sp->Channel;
         if (cp != NULL) {
-            buffer_append_sprintf(bp, "\tChannel created %.12s",
-                                  ctime(&cp->Started) + 4);
-            buffer_append_sprintf(bp, ", last active %.12s\n",
-                                  ctime(&cp->LastActive) + 4);
-            if (cp->Waketime > Now.tv_sec)
-                buffer_append_sprintf(bp, "\tSleeping until %.12s\n",
-                                      ctime(&cp->Waketime) + 4);
+            time_t wake = CHANwaketime(cp);
+
+            SITEinfotime(bp, "\tChannel created ", cp->Started);
+            SITEinfotime(bp, ", last active ", cp->LastActive);
+            if (wake != 0)
+                SITEinfotime(bp, "\n\tSleeping until ", wake);
+            buffer_append(bp, "\n", 1);
         }
     }
 }

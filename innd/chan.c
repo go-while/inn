@@ -15,6 +15,9 @@
 
 #include "portable/system.h"
 
+#include "portable/clock.h"
+#include <assert.h>
+
 /* Needed on AIX 4.1 to get fd_set and friends. */
 #ifdef HAVE_SYS_SELECT_H
 #    include <sys/select.h>
@@ -24,6 +27,7 @@
 #include "inn/innconf.h"
 #include "inn/network.h"
 #include "innd.h"
+#include "ovinterface.h"
 
 /* These errno values don't exist on all systems, but may be returned as an
    (ignorable) error to setting the accept socket nonblocking.  Define them
@@ -42,14 +46,16 @@ static const char *const timer_name[] = {
 
 /* Global data about the channels. */
 struct channels {
+    time_t tick; /* Elapsed seconds at the last update of Now. */
     fd_set read_set;
     fd_set sleep_set;
     fd_set write_set;
-    int sleep_count;  /* Number of sleeping channels. */
-    int max_fd;       /* Max fd in read_set or write_set. */
-    int max_sleep_fd; /* Max fd in sleep_set. */
-    int table_size;   /* Total number of channels. */
-    CHANNEL *table;   /* Table of channel structs. */
+    int64_t next_hold; /* Earliest peer hold or listener retry deadline. */
+    int sleep_count;   /* Number of sleeping channels. */
+    int max_fd;        /* Max fd in read_set or write_set. */
+    int max_sleep_fd;  /* Max fd in sleep_set. */
+    int table_size;    /* Total number of channels. */
+    CHANNEL *table;    /* Table of channel structs. */
 
     /* Special prioritized channels, for the control and remconn channels.  We
        check these first each time. */
@@ -106,6 +112,7 @@ CHANshutdown(void)
     FD_ZERO(&channels.read_set);
     FD_ZERO(&channels.sleep_set);
     FD_ZERO(&channels.write_set);
+    channels.next_hold = 0;
     channels.sleep_count = 0;
     channels.max_fd = -1;
     channels.max_sleep_fd = -1;
@@ -134,10 +141,43 @@ CHANshutdown(void)
 
 
 /*
+**  Size the channel table for every descriptor that select can use.  Other
+**  files and child processes can still use descriptors above that range.
+**
+**  On systems with a very large descriptor range, limit the allocation to
+**  the expected number of channels, with a minimum of 5000.  Descriptors at
+**  or above this bound remain available to files and child processes but
+**  cannot be used for channels.
+*/
+int
+CHANtablesize(int fdlimit, int selectlimit)
+{
+    int count = fdlimit < selectlimit ? fdlimit : selectlimit;
+    unsigned long estimate, reserve;
+
+    if (count <= 5000 || innconf->maxconnections >= (unsigned long) count)
+        return count;
+
+    estimate = innconf->maxconnections + MaxOutgoing + 20;
+    reserve = OVfdreserve(count);
+    if (estimate >= (unsigned long) count
+        || reserve >= (unsigned long) count - estimate)
+        return count;
+    estimate += reserve;
+    if (estimate < 5000)
+        estimate = 5000;
+    if (estimate >= (unsigned long) count)
+        return count;
+
+    return (int) estimate;
+}
+
+
+/*
 **  Initialize the global I/O channel state and prepare for creation of new
 **  channels.  Takes the number of channels to pre-create, which currently
-**  must be as large as the largest file descriptor that will be used for a
-**  channel.
+**  must be larger than the largest file descriptor that will be used for a
+**  channel, as the channel table is indexed by file descriptor.
 */
 void
 CHANsetup(int count)
@@ -146,6 +186,7 @@ CHANsetup(int count)
     int i;
 
     CHANshutdown();
+    channels.tick = inn_deadline_now().tv_sec;
     channels.table_size = count;
     channels.table = xmalloc(count * sizeof(CHANNEL));
 
@@ -185,16 +226,13 @@ CHANcreate(int fd, enum channel_type type, enum channel_state state,
     struct buffer in = {0, 0, 0, NULL};
     struct buffer out = {0, 0, 0, NULL};
 
-    /* Last time to ensure the file descriptor is not too high.  Callers have
-       normally already handled that case before and not called CHANcreate().
-       Note that the channel table, created in CHANsetup(), is known to have
-       enough room. */
-    if (!isvalidfd(fd)) {
-        /* Go on without returning NULL, in case a caller is not prepared to
-           receive such a response. */
-        syswarn("%s file descriptor %d too high in CHANcreate (see "
-                "rlimitnofile in inn.conf)",
-                LogName, fd);
+    /* Last chance to ensure that the channel table has room for the file
+       descriptor.  Callers check this before creating a channel, but enforce
+       that invariant here as well so that a missed path cannot corrupt
+       memory. */
+    if (fd < 0 || fd >= channels.table_size) {
+        die("%s file descriptor %d outside channel table of size %d", LogName,
+            fd, channels.table_size);
     }
 
     /* Currently, we do no dynamic allocation, but instead assume that the
@@ -225,8 +263,9 @@ CHANcreate(int fd, enum channel_type type, enum channel_state state,
     cp->Reader = reader;
     cp->WriteDone = write_done;
     cp->Started = Now.tv_sec;
-    cp->Started_checkpoint = Now.tv_sec;
-    cp->LastActive = Now.tv_sec;
+    cp->StartedTick = channels.tick;
+    cp->CheckpointTick = channels.tick;
+    CHANactivity(cp);
     cp->In = in;
     cp->Out = out;
     cp->Tracing = Tracing;
@@ -265,6 +304,41 @@ CHANcreate(int fd, enum channel_type type, enum channel_state state,
 }
 
 
+/* Keep the calendar timestamp for reports and measure intervals against
+   the same elapsed clock throughout one pass through the channel list. */
+void
+CHANactivity(CHANNEL *cp)
+{
+    cp->LastActive = Now.tv_sec;
+    cp->LastActiveTick = channels.tick;
+}
+
+
+/* Elapsed seconds at the start of this pass through the event loop. */
+time_t
+CHANtick(void)
+{
+    return channels.tick;
+}
+
+
+time_t
+CHANidle(const CHANNEL *cp)
+{
+    return channels.tick - cp->LastActiveTick;
+}
+
+
+/* Project the remaining delay onto the current wall clock for display. */
+time_t
+CHANwaketime(const CHANNEL *cp)
+{
+    if (cp->WakeTick <= channels.tick)
+        return 0;
+    return Now.tv_sec + (cp->WakeTick - channels.tick);
+}
+
+
 /*
 **  Start or stop tracing a channel.  If we're turning on tracing, dump a
 **  bunch of information about that particular channel.
@@ -287,7 +361,7 @@ CHANtracing(CHANNEL *cp, bool flag)
                (unsigned long) cp->LastActive, (unsigned long) cp->NextLog);
         if (FD_ISSET(cp->fd, &channels.sleep_set))
             notice("%s trace sleeping %lu %p", name,
-                   (unsigned long) cp->Waketime, (void *) cp->Waker);
+                   (unsigned long) CHANwaketime(cp), (void *) cp->Waker);
         if (FD_ISSET(cp->fd, &channels.read_set))
             notice("%s trace reading %lu %s", name,
                    (unsigned long) cp->In.used,
@@ -297,6 +371,32 @@ CHANtracing(CHANNEL *cp, bool flag)
                    (unsigned long) cp->Out.left,
                    MaxLength(cp->Out.data, cp->Out.data));
     }
+}
+
+
+/* Return the current time in milliseconds for channel hold deadlines. */
+static int64_t
+CHANnow_ms(void)
+{
+    struct timeval now = inn_deadline_now();
+
+    return (int64_t) now.tv_sec * 1000 + now.tv_usec / 1000;
+}
+
+
+/* Count admitted connections under this incoming.conf peer label. */
+static int
+CHANactive(const char *label)
+{
+    int count = 0;
+    int i = 0;
+    CHANNEL *cp;
+
+    while ((cp = CHANiter(&i, CTnntp)) != NULL)
+        if (cp->PeerLabel != NULL && cp->HoldUntil == 0
+            && strcmp(cp->PeerLabel, label) == 0)
+            count++;
+    return count;
 }
 
 
@@ -315,13 +415,14 @@ CHANclose_nntp(CHANNEL *cp, const char *name)
     NCclearwip(cp);
     if (cp->State == CScancel)
         notice("%s closed seconds %lu cancels %lu", name,
-               (unsigned long) (Now.tv_sec - cp->Started), cp->Received);
+               (unsigned long) (channels.tick - cp->StartedTick),
+               cp->Received);
     else {
         notice(
             "%s checkpoint seconds %lu accepted %lu refused %lu rejected %lu"
             " duplicate %lu accepted size %llu duplicate size %llu"
             " rejected size %llu",
-            name, (unsigned long) (Now.tv_sec - cp->Started_checkpoint),
+            name, (unsigned long) (channels.tick - cp->CheckpointTick),
             cp->Received - cp->Received_checkpoint,
             cp->Refused - cp->Refused_checkpoint,
             cp->Rejected - cp->Rejected_checkpoint,
@@ -332,9 +433,9 @@ CHANclose_nntp(CHANNEL *cp, const char *name)
         notice("%s closed seconds %lu accepted %lu refused %lu rejected %lu"
                " duplicate %lu accepted size %llu duplicate size %llu"
                " rejected size %llu",
-               name, (unsigned long) (Now.tv_sec - cp->Started), cp->Received,
-               cp->Refused, cp->Rejected, cp->Duplicate, cp->Size,
-               cp->DuplicateSize, cp->RejectSize);
+               name, (unsigned long) (channels.tick - cp->StartedTick),
+               cp->Received, cp->Refused, cp->Rejected, cp->Duplicate,
+               cp->Size, cp->DuplicateSize, cp->RejectSize);
     }
     if (cp->Data.Newsgroups.Data != NULL) {
         free(cp->Data.Newsgroups.Data);
@@ -380,35 +481,27 @@ CHANclose_nntp(CHANNEL *cp, const char *name)
         cp->Data.XrefBufLength = 0;
     }
 
-    /* If this was a peer who was connection-limited, take note that one of
-       their connections was just closed and possibly wake up another one.
+    /* Only an admitted connection releases a slot. */
+    if (cp->PeerLabel != NULL) {
+        char *label = cp->PeerLabel;
+        cp->PeerLabel = NULL;
+        if (cp->HoldUntil == 0 && channels.next_hold != 0) {
+            int active = CHANactive(label);
+            int i = 0;
+            CHANNEL *held;
+            int64_t now = CHANnow_ms();
 
-       FIXME: This is a butt-ugly way of handling this and a layering
-       violation to boot.  This needs to happen in the NC code, possibly via a
-       channel closing callback. */
-    if (cp->MaxCnx > 0) {
-        char *label, *tmplabel;
-        int tfd;
-        CHANNEL *tempchan;
-
-        label = RClabelname(cp);
-        if (label != NULL) {
-            for (tfd = 0; tfd <= channels.max_fd; tfd++) {
-                if (tfd == cp->fd)
-                    continue;
-                tempchan = &channels.table[tfd];
-                if (tempchan->fd < 0 || tempchan->Type != CTnntp)
-                    continue;
-                tmplabel = RClabelname(tempchan);
-                if (tmplabel == NULL)
-                    continue;
-                if (strcmp(label, tmplabel) == 0 && tempchan->ActiveCnx != 0) {
-                    tempchan->ActiveCnx = cp->ActiveCnx;
-                    RCHANadd(tempchan);
+            while ((held = CHANiter(&i, CTnntp)) != NULL) {
+                if (held->HoldUntil > now && active < held->MaxCnx
+                    && strcmp(label, held->PeerLabel) == 0) {
+                    held->HoldUntil = 0;
+                    RCHANadd(held);
                     break;
                 }
             }
         }
+        cp->HoldUntil = 0;
+        free(label);
     }
 }
 
@@ -450,7 +543,6 @@ CHANclose(CHANNEL *cp, const char *name)
     if (cp->Argument != NULL)
         free(cp->Argument);
     cp->Argument = NULL;
-    cp->ActiveCnx = 0;
 
     /* Free the buffers if they got big. */
     if (cp->In.size > BIG_BUFFER) {
@@ -476,6 +568,11 @@ CHANclose(CHANNEL *cp, const char *name)
         free(cp->Sendid.data);
         cp->Sendid.data = NULL;
     }
+
+    free(cp->LargeArtMessageID);
+    cp->LargeArtMessageID = NULL;
+    free(cp->LargeArtFeedsite);
+    cp->LargeArtFeedsite = NULL;
 
     /* Free the space allocated for NNTP commands. */
     if (cp->av != NULL) {
@@ -574,6 +671,23 @@ CHANfromdescriptor(int fd)
 }
 
 
+/* Enforce the channel table bound on a newly accepted socket.  The process
+   limit may be higher so that ordinary files and child processes can use
+   descriptors that cannot be represented in the channel table. */
+bool
+CHANaccept(int fd, const char *where)
+{
+    if (CHANfromdescriptor(fd) != NULL)
+        return true;
+    syslog(L_ERROR,
+           "%s cant accept %s: file descriptor %d outside channel table of "
+           "size %d",
+           LogName, where, fd, channels.table_size);
+    close(fd);
+    return false;
+}
+
+
 /*
 **  Iterate over all channels of a specified type.  The next channel is
 **  returned and its index is put into ip, which serves as the cursor.
@@ -636,6 +750,9 @@ CHANresetlastsleeping(int fd)
 void
 RCHANadd(CHANNEL *cp)
 {
+    /* Completing a buffered greeting must not enable a held peer. */
+    if (cp->HoldUntil != 0)
+        return;
     FD_SET(cp->fd, &channels.read_set);
     if (cp->fd > channels.max_fd)
         channels.max_fd = cp->fd;
@@ -660,11 +777,21 @@ RCHANremove(CHANNEL *cp)
 
 
 /*
+**  Is a channel in the set of readers?
+*/
+bool
+CHANreading(CHANNEL *cp)
+{
+    return FD_ISSET(cp->fd, &channels.read_set);
+}
+
+
+/*
 **  Put a channel to sleep and call a function when it wakes.  Note that arg
 **  must be NULL or allocated memory, since it will be freed later.
 */
 void
-SCHANadd(CHANNEL *cp, time_t wake, void *event, innd_callback_func waker,
+SCHANadd(CHANNEL *cp, time_t delay, void *event, innd_callback_func waker,
          void *arg)
 {
     if (!CHANsleeping(cp)) {
@@ -673,7 +800,7 @@ SCHANadd(CHANNEL *cp, time_t wake, void *event, innd_callback_func waker,
     }
     if (cp->fd > channels.max_sleep_fd)
         channels.max_sleep_fd = cp->fd;
-    cp->Waketime = wake;
+    cp->WakeTick = channels.tick + delay;
     cp->Waker = waker;
     if (cp->Argument != arg) {
         free(cp->Argument);
@@ -693,7 +820,7 @@ SCHANremove(CHANNEL *cp)
         return;
     FD_CLR(cp->fd, &channels.sleep_set);
     channels.sleep_count--;
-    cp->Waketime = 0;
+    cp->WakeTick = 0;
 
     /* If this was the highest descriptor, get a new highest. */
     CHANresetlastsleeping(cp->fd);
@@ -723,7 +850,7 @@ SCHANwakeup(void *event)
 
     for (cp = channels.table, i = channels.table_size; --i >= 0; cp++)
         if (cp->Type != CTfree && cp->Event == event && CHANsleeping(cp))
-            cp->Waketime = 0;
+            cp->WakeTick = 0;
 }
 
 
@@ -772,6 +899,27 @@ WCHANsetfrombuffer(CHANNEL *cp, struct buffer *bp)
 
 
 /*
+**  If pointer refers to used data in buffer, store its offset and return
+**  true.  Integer comparisons avoid relational comparisons between pointers
+**  to unrelated allocations (generated header values may be separate).
+*/
+static bool
+CHANoffset(const struct buffer *buffer, const char *pointer, size_t *offset)
+{
+    uintptr_t base, value;
+
+    if (pointer == NULL)
+        return false;
+    base = (uintptr_t) (const void *) buffer->data;
+    value = (uintptr_t) (const void *) pointer;
+    if (value < base || value - base >= buffer->used)
+        return false;
+    *offset = (size_t) (value - base);
+    return true;
+}
+
+
+/*
 **  Internal function to resize the in buffer for a given channel to the new
 **  size given, adjusting pointers as required.
 */
@@ -779,43 +927,40 @@ static void
 CHANresize(CHANNEL *cp, size_t size)
 {
     struct buffer *bp;
-    char *p;
-    size_t change;
-    ptrdiff_t offset;
+    bool adjust, have_bytes_header;
+    bool have_header[MAX_ARTHEADER] = {false};
+    size_t bytes_header_offset = 0;
+    size_t header_offset[MAX_ARTHEADER] = {0};
     int i;
     HDRCONTENT *hc = cp->Data.HdrContent;
 
     bp = &cp->In;
-    change = size - bp->size;
+    assert(size >= bp->used);
     bp->size = size;
-    bp->left += change;
-    p = bp->data;
+    bp->left = size - bp->used;
 
-    /* Reallocate the buffer and adjust offsets if realloc moved the location
-       of the memory region.  Only adjust offsets if we're in a state where we
-       care about the header contents.
+    /* Save offsets before reallocating, since pointers into the old allocation
+       become invalid if realloc moves it.  Only article parsing states have
+       pointers into the input buffer that need to be preserved.  Generated
+       header values may live in separate allocations and must not move. */
+    adjust = cp->State == CSgetheader || cp->State == CSgetbody
+             || cp->State == CSeatarticle;
+    have_bytes_header = false;
+    if (adjust) {
+        have_bytes_header =
+            CHANoffset(bp, cp->Data.BytesHeader, &bytes_header_offset);
+        for (i = 0; i < MAX_ARTHEADER; i++)
+            have_header[i] = CHANoffset(bp, hc[i].Value, &header_offset[i]);
+    }
 
-       FIXME: This is invalid C, although it will work on most (all?)  common
-       systems.  The pointers need to be reduced to offsets and then turned
-       back into relative pointers rather than adjusting the pointers
-       directly, since as soon as realloc is called, pointers into the old
-       space become invalid and may not be used further, even for arithmetic.
-       (Not to mention that two pointers to different objects may not be
-       compared and arithmetic may not be performed on them. */
     TMRstart(TMR_DATAMOVE);
     bp->data = xrealloc(bp->data, bp->size);
-    offset = p - bp->data;
-    if (offset != 0) {
-        if (cp->State == CSgetheader || cp->State == CSgetbody
-            || cp->State == CSeatarticle) {
-            if (cp->Data.BytesHeader != NULL)
-                cp->Data.BytesHeader -= offset;
-            for (i = 0; i < MAX_ARTHEADER; i++, hc++) {
-                if (hc->Value != NULL)
-                    hc->Value -= offset;
-            }
-        }
-    }
+    if (have_bytes_header)
+        cp->Data.BytesHeader = bp->data + bytes_header_offset;
+    if (adjust)
+        for (i = 0; i < MAX_ARTHEADER; i++)
+            if (have_header[i])
+                hc[i].Value = bp->data + header_offset[i];
     TMRstop(TMR_DATAMOVE);
 }
 
@@ -998,7 +1143,7 @@ CHANwritesleep(CHANNEL *cp, const char *name)
         }
     delay = bad * innconf->blockbackoff;
     warn("%s blocked sleeping %lu", name, delay);
-    SCHANadd(cp, Now.tv_sec + delay, NULL, CHANwakeup, NULL);
+    SCHANadd(cp, delay, NULL, CHANwakeup, NULL);
 }
 
 
@@ -1043,35 +1188,102 @@ CHANdiagnose(void)
 }
 
 
-/*
-**  Count the number of active connections for a given peer.
-**
-**  FIXME: This seems like an overly cumbersome way to do this, and also seems
-**  like a layering violation.  Do we really have to do this here?
-*/
-void
-CHANcount_active(CHANNEL *cp)
+/* Limit the next select timeout even if no other channel is active. */
+static void
+CHANhold(CHANNEL *cp, int seconds)
 {
-    int found;
-    CHANNEL *tempchan;
-    char *label, *tmplabel;
-    int fd;
+    cp->HoldUntil = CHANnow_ms() + (int64_t) seconds * 1000;
+    if (channels.next_hold == 0 || cp->HoldUntil < channels.next_hold)
+        channels.next_hold = cp->HoldUntil;
+}
 
-    if (cp->fd < 0 || cp->Type != CTnntp || cp->ActiveCnx == 0)
+
+/* A queued connection can keep the listener readable when accept runs
+   out of resources.  Pause just this listener for one second. */
+void
+CHANacceptfailed(CHANNEL *cp, const char *reader)
+{
+    int error = errno;
+
+    /* Avoid -Wlogical-op warnings if EWOULDBLOCK == EAGAIN. */
+    if (error == EWOULDBLOCK)
         return;
-    found = 1;
-    label = RClabelname(cp);
-    if (label == NULL)
+    if (error == EAGAIN)
         return;
-    for (fd = 0; fd <= channels.max_fd; fd++) {
-        tempchan = &channels.table[fd];
-        tmplabel = RClabelname(tempchan);
-        if (tmplabel == NULL)
-            continue;
-        if (strcmp(label, tmplabel) == 0 && tempchan->ActiveCnx != 0)
-            found++;
+    syslog(L_ERROR, "%s cant accept %s %m", LogName, reader);
+    if (error == EMFILE || error == ENFILE || error == ENOBUFS
+        || error == ENOMEM) {
+        RCHANremove(cp);
+        CHANhold(cp, 1);
     }
-    cp->ActiveCnx = found;
+}
+
+
+/* Decide admission once, before sending the greeting. Keep a copy of the
+   peer label since reloading incoming.conf frees the configuration entries. */
+bool
+CHANadmit(CHANNEL *cp, const char *label, int maximum, int hold)
+{
+    cp->MaxCnx = maximum;
+    if (maximum == 0)
+        return true;
+    if (CHANactive(label) >= maximum) {
+        if (hold == 0)
+            return false;
+        CHANhold(cp, hold);
+    }
+    cp->PeerLabel = xstrdup(label);
+    return true;
+}
+
+
+/* Close expired peers and resume paused listeners independently of socket
+   activity.  Return true if a listener resumed and all channels should
+   be checked for inactivity. */
+static bool
+CHANholdtimeout(struct timeval *tv)
+{
+    int64_t now = CHANnow_ms();
+    int64_t left;
+    bool resumed = false;
+    CHANNEL *cp;
+    int i = 0;
+
+    if (channels.next_hold <= now) {
+        channels.next_hold = 0;
+        while ((cp = CHANiter(&i, CTany)) != NULL) {
+            if (cp->HoldUntil == 0)
+                continue;
+            if (cp->HoldUntil <= now) {
+                if (cp->Type == CTnntp)
+                    CHANclose(cp, CHANname(cp));
+                else {
+                    cp->HoldUntil = 0;
+                    RCHANadd(cp);
+                    resumed = true;
+                }
+            } else if (channels.next_hold == 0
+                       || cp->HoldUntil < channels.next_hold)
+                channels.next_hold = cp->HoldUntil;
+        }
+    }
+    /* A prioritized listener may consume the only ready descriptor.
+       Poll once and check all idle channels so they can free resources
+       even if accept fails again. */
+    if (resumed) {
+        tv->tv_sec = 0;
+        tv->tv_usec = 0;
+        return true;
+    }
+    if (channels.next_hold == 0)
+        return false;
+    left = channels.next_hold - now;
+    if (left / 1000 < tv->tv_sec
+        || (left / 1000 == tv->tv_sec && (left % 1000) * 1000 < tv->tv_usec)) {
+        tv->tv_sec = left / 1000;
+        tv->tv_usec = (left % 1000) * 1000;
+    }
+    return false;
 }
 
 
@@ -1091,7 +1303,7 @@ CHANhandle_read(CHANNEL *cp)
         cp->fd = -1;
         return;
     }
-    cp->LastActive = Now.tv_sec;
+    CHANactivity(cp);
     (*cp->Reader)(cp);
 
     /* Check and see if the buffer is grossly overallocated and shrink if
@@ -1134,7 +1346,7 @@ CHANhandle_write(CHANNEL *cp)
         WCHANremove(cp);
         return;
     }
-    cp->LastActive = Now.tv_sec;
+    CHANactivity(cp);
     count = CHANwrite(cp->fd, &bp->data[bp->used], bp->left);
     if (count <= 0) {
         oerrno = errno;
@@ -1156,8 +1368,7 @@ CHANhandle_write(CHANNEL *cp)
         } else if (cp->BadWrites >= innconf->badiocount) {
             warn("%s sleeping", name);
             WCHANremove(cp);
-            SCHANadd(cp, Now.tv_sec + innconf->pauseretrytime, NULL,
-                     CHANwakeup, NULL);
+            SCHANadd(cp, innconf->pauseretrytime, NULL, CHANwakeup, NULL);
         }
     } else {
         cp->BadWrites = 0;
@@ -1194,17 +1405,18 @@ CHANreadloop(void)
     time_t last_sync;
     int fd = 0;
 
-    STATUSinit();
     gettimeofday(&Now, NULL);
-    last_sync = Now.tv_sec;
+    channels.tick = inn_deadline_now().tv_sec;
+    STATUSinit();
+    last_sync = channels.tick;
 
     while (1) {
+        bool scan_all;
+
         /* See if any processes died. */
         PROCscan();
 
         /* Wait for data, note the time. */
-        rdfds = channels.read_set;
-        wrfds = channels.write_set;
         tv = TimeOut;
         if (innconf->timer != 0) {
             unsigned long now = TMRnow();
@@ -1217,6 +1429,10 @@ CHANreadloop(void)
                 tv.tv_sec = innconf->timer;
             }
         }
+
+        scan_all = channels.next_hold != 0 && CHANholdtimeout(&tv);
+        rdfds = channels.read_set;
+        wrfds = channels.write_set;
 
         /* Mask signals when not in select to prevent a signal handler
            from accessing data that the main code is mutating. */
@@ -1258,24 +1474,24 @@ CHANreadloop(void)
             continue;
         }
 
-        STATUSmainloophook();
-
         /* Update the "reasonably accurate" time. */
         gettimeofday(&Now, NULL);
-        if (Now.tv_sec > last_sync + TimeOut.tv_sec) {
+        channels.tick = inn_deadline_now().tv_sec;
+        STATUSmainloophook();
+        if (channels.tick > last_sync + TimeOut.tv_sec) {
             HISsync(History);
             if (ICDactivedirty != 0) {
                 ICDwriteactive();
                 ICDactivedirty = 0;
             }
-            last_sync = Now.tv_sec;
+            last_sync = channels.tick;
         }
 
         /* If no channels are active, flush and skip if nobody's sleeping. */
         if (count == 0) {
             if (Mode == OMrunning)
                 ICDwrite();
-            if (channels.sleep_count == 0)
+            if (!scan_all && channels.sleep_count == 0)
                 continue;
         }
 
@@ -1310,25 +1526,6 @@ CHANreadloop(void)
         do {
             cp = &channels.table[fd];
 
-            /* Check to see if this peer has too many open connections, and if
-               so, either close or make inactive this connection. */
-            if (cp->Type == CTnntp && cp->MaxCnx > 0 && cp->HoldTime > 0) {
-                CHANcount_active(cp);
-                if (cp->ActiveCnx > cp->MaxCnx && cp->fd > 0) {
-                    if (cp->Started + cp->HoldTime < Now.tv_sec)
-                        CHANclose(cp, CHANname(cp));
-                    else {
-                        if (fd >= lastfd)
-                            fd = 0;
-                        else
-                            fd++;
-                        cp->ActiveCnx = 0;
-                        RCHANremove(cp);
-                    }
-                    continue;
-                }
-            }
-
             /* Anything to read? */
             if (FD_ISSET(fd, &channels.read_set) && FD_ISSET(fd, &rdfds)) {
                 count--;
@@ -1348,7 +1545,7 @@ CHANreadloop(void)
 
             /* Coming off a sleep? */
             if (FD_ISSET(fd, &channels.sleep_set)
-                && cp->Waketime <= Now.tv_sec) {
+                && cp->WakeTick <= channels.tick) {
                 if (cp->Type == CTfree) {
                     warn("%s %d free but was in SMASK", CHANname(cp), fd);
                     FD_CLR(fd, &channels.sleep_set);
@@ -1357,7 +1554,7 @@ CHANreadloop(void)
                     close(fd);
                     cp->fd = -1;
                 } else {
-                    cp->LastActive = Now.tv_sec;
+                    CHANactivity(cp);
                     SCHANremove(cp);
                     if (cp->Waker != NULL) {
                         (*cp->Waker)(cp);
@@ -1371,18 +1568,16 @@ CHANreadloop(void)
             }
 
             /* Toss CTreject channel early if it's inactive. */
-            if (cp->Type == CTreject
-                && cp->LastActive + REJECT_TIMEOUT < Now.tv_sec) {
+            if (cp->Type == CTreject && CHANidle(cp) > REJECT_TIMEOUT) {
                 name = CHANname(cp);
                 notice("%s timeout reject", name);
                 CHANclose(cp, name);
             }
 
             /* Has this channel been inactive very long? */
-            if (cp->Type == CTnntp
-                && cp->LastActive + cp->NextLog < Now.tv_sec) {
+            if (cp->Type == CTnntp && CHANidle(cp) > cp->NextLog) {
                 name = CHANname(cp);
-                silence = Now.tv_sec - cp->LastActive;
+                silence = CHANidle(cp);
                 cp->NextLog += innconf->chaninacttime;
                 notice("%s inactive %lu", name, silence / 60L);
                 if (silence > innconf->peertimeout) {
@@ -1402,7 +1597,7 @@ CHANreadloop(void)
                FIXME: Do we really want to keep going until sleep_count is
                zero?  That means that when there are sleeping channels, we do
                a full traversal every time through the select loop. */
-            if (count == 0 && channels.sleep_count == 0)
+            if (!scan_all && count == 0 && channels.sleep_count == 0)
                 break;
         } while (fd != startpoint);
     }

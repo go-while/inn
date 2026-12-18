@@ -2,6 +2,7 @@
 
 #include "portable/system.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #ifdef HAVE_SYS_TIME_H
 #    include <sys/time.h>
@@ -9,6 +10,7 @@
 #include <time.h>
 
 #include "inn/buffer.h"
+#include "inn/concat.h"
 #include "inn/innconf.h"
 #include "inn/libinn.h"
 #include "tap/basic.h"
@@ -19,6 +21,49 @@
 static void reader(CHANNEL *cp UNUSED);
 static void writedone(CHANNEL *cp UNUSED);
 static void wakeup(CHANNEL *cp UNUSED);
+static void test_close_nntp(void);
+static void test_wip(void);
+
+static struct buffer original_input;
+static struct timeval elapsed;
+static bool checkpoint_ok, duration_ok;
+static char *status_file;
+
+static void __attribute__((__format__(printf, 2, 0)))
+record_duration(size_t length UNUSED, const char *fmt, va_list args,
+                int error UNUSED)
+{
+    char line[SMBUF];
+
+    vsnprintf(line, sizeof(line), fmt, args);
+    if (strstr(line, " checkpoint seconds 0 ") != NULL)
+        checkpoint_ok = true;
+    if (strstr(line, " closed seconds 0 ") != NULL)
+        duration_ok = true;
+}
+
+struct timeval chan_test_now(void);
+void *chan_test_realloc(void *, size_t, const char *, int);
+
+struct timeval
+chan_test_now(void)
+{
+    return elapsed;
+}
+
+/* Keep the old input allocation live until the test has checked which
+   pointers moved.  All other channel allocations use the normal allocator. */
+void *
+chan_test_realloc(void *p, size_t size, const char *file, int line)
+{
+    char *replacement;
+
+    if (original_input.data == NULL || p != original_input.data)
+        return x_realloc(p, size, file, line);
+    replacement = xmalloc(size);
+    memcpy(replacement, p, original_input.used);
+    return replacement;
+}
 
 /* Initialize things enough to be able to call channel functions.  This only
    has to be called once. */
@@ -34,6 +79,14 @@ initialize(void)
     Log = fopen("/dev/null", "w");
     if (Log == NULL)
         sysdie("cannot open /dev/null");
+    free(innconf->pathlog);
+    innconf->pathlog = xstrdup("chan-XXXXXX");
+    if (mkdtemp(innconf->pathlog) == NULL)
+        sysdie("cannot create status directory");
+    status_file = concatpath(innconf->pathlog, "inn.status");
+    innconf->htmlstatus = false;
+    innconf->status = 10;
+    TimeOut.tv_sec = 60;
     CHANsetup(32);
     gettimeofday(&Now, NULL);
 }
@@ -49,7 +102,7 @@ main(void)
     int fd;
     CHANNEL *cp;
 
-    test_init(15);
+    test_init(46);
     initialize();
     message_handlers_notice(0);
 
@@ -83,9 +136,8 @@ writedone(CHANNEL *cp)
 {
     CHANNEL *newcp;
     int fd;
-    time_t now;
 
-    ok(5, true);
+    ok(5, access(status_file, F_OK) < 0 && errno == ENOENT);
     ok_int(6, cp->Out.left, 0);
     close(cp->fd);
     cp->fd = -1;
@@ -98,15 +150,20 @@ writedone(CHANNEL *cp)
     newcp = CHANcreate(fd, CTany, CSgetbody, reader, NULL);
     RCHANadd(newcp);
     ok(7, !CHANsleeping(newcp));
-    now = time(NULL);
-    SCHANadd(cp, now + 60, &Now, wakeup, xstrdup("some random text"));
+    SCHANadd(cp, 60, &Now, wakeup, xstrdup("some random text"));
     ok(8, CHANsleeping(cp));
+
+    /* The next pass through CHANreadloop must update the channel clock
+       before recording activity on the reader. */
+    elapsed.tv_sec = 10;
 }
 
 static void
 reader(CHANNEL *cp)
 {
-    ok(9, true);
+    static char external_header[] = "generated";
+
+    ok(9, cp->LastActiveTick == 10);
     ok_int(10, strlen("some output"), CHANreadtext(cp));
     ok_int(11, strlen("some output"), cp->In.used);
     /* FIXME: As long as the In buffer does not use the normal meanings of
@@ -116,17 +173,205 @@ reader(CHANNEL *cp)
     cp->In.used++;
     cp->In.left--;
     ok_string(12, "some output", cp->In.data);
+
+    /* Force the input buffer to grow while parsed header pointers refer into
+       it.  Their offsets must survive, while generated data stays external. */
+    cp->State = CSgetheader;
+    cp->Data.BytesHeader = cp->In.data + 2;
+    cp->Data.HdrContent[HDR__SUBJECT].Value = cp->In.data + 5;
+    cp->Data.HdrContent[HDR__KEYWORDS].Value = external_header;
+    memset(cp->In.data + cp->In.used, 0, cp->In.size - cp->In.used);
+    cp->In.used = cp->In.size;
+    original_input = cp->In;
+    cp->Data.HdrContent[HDR__ORGANIZATION].Value =
+        original_input.data + original_input.used;
+    ok_int(13, 0, CHANreadtext(cp));
+    ok(14, cp->In.size > original_input.size
+               && cp->In.data != original_input.data);
+    ok(15, cp->Data.BytesHeader == cp->In.data + 2);
+    ok(16, cp->Data.HdrContent[HDR__SUBJECT].Value == cp->In.data + 5);
+    ok(17, cp->Data.HdrContent[HDR__KEYWORDS].Value == external_header);
+    ok(18, cp->Data.HdrContent[HDR__ORGANIZATION].Value
+               == original_input.data + original_input.used);
+    cp->Data.HdrContent[HDR__ORGANIZATION].Value = NULL;
+    free(original_input.data);
+    original_input.data = NULL;
     SCHANwakeup(&Now);
+}
+
+/* Exercise NCproc through its normal reader.  Four consumed bytes precede
+   the retained data, and one more byte arrives before compaction. */
+static void
+test_compaction(void)
+{
+    static char generated[] = "generated";
+    CHANNEL *cp;
+    char *end;
+    int fds[2];
+
+    if (pipe(fds) < 0)
+        sysdie("cannot create pipe");
+    cp = NCcreate(fds[0], false, true);
+    cp->State = CSgetbody;
+    memcpy(cp->In.data, "skipbody", 8);
+    cp->In.used = 8;
+    cp->Start = 4;
+    cp->Next = cp->In.used;
+    cp->Data.CurHeader = cp->Data.Body = cp->Start;
+    cp->Data.HdrContent[HDR__SUBJECT].Value = cp->In.data + cp->Start;
+    cp->Data.HdrContent[HDR__KEYWORDS].Value = generated;
+    end = cp->In.data + cp->In.used + 1;
+    cp->Data.BytesHeader = end;
+    cp->Data.HdrContent[HDR__ORGANIZATION].Value = end;
+    innconf->datamovethreshold = 1;
+
+    if (write(fds[1], "!", 1) != 1)
+        sysdie("cannot write to pipe");
+    cp->Reader(cp);
+    ok(22, cp->Start == 0 && cp->Next == 5 && cp->In.used == 5);
+    ok(23, memcmp(cp->In.data, "body!", 5) == 0);
+    ok(24, cp->Data.CurHeader == 0 && cp->Data.Body == 0);
+    ok(25, cp->Data.HdrContent[HDR__SUBJECT].Value == cp->In.data);
+    ok(26, cp->Data.HdrContent[HDR__KEYWORDS].Value == generated);
+    ok(27, cp->Data.BytesHeader == end);
+    ok(28, cp->Data.HdrContent[HDR__ORGANIZATION].Value == end);
+
+    close(fds[1]);
+    cp->Reader(cp);
+}
+
+static void
+send_input(CHANNEL *cp, int fd, const char *input)
+{
+    if (xwrite(fd, input, strlen(input)) < 0)
+        sysdie("cannot send channel input");
+    cp->Reader(cp);
+}
+
+/* The stored size belongs only to the batch currently being received. */
+static void
+test_xbatch_size(void)
+{
+    CHANNEL *cp;
+    int sockets[2];
+    char *incoming = innconf->pathincoming;
+    char no_spool[] = "/dev/null";
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) < 0)
+        sysdie("cannot create socket pair");
+    cp = NCcreate(sockets[0], false, true);
+    send_input(cp, sockets[1], "XBATCH 4\r\n");
+    ok(29, cp->State == CSgetcmd && cp->XBatchSize == 0);
+    cp->Xbatch = true;
+    send_input(cp, sockets[1], "XBATCH -1\r\n");
+    ok(30, cp->State == CSgetcmd && cp->XBatchSize == 0);
+    send_input(cp, sockets[1], "XBATCH 4\r\n");
+    ok(31, cp->State == CSgetxbatch && cp->XBatchSize == 4);
+    /* Complete the transfer without creating a spool file. */
+    innconf->pathincoming = no_spool;
+    send_input(cp, sockets[1], "test");
+    innconf->pathincoming = incoming;
+    ok(32, cp->State == CSgetcmd && cp->XBatchSize == 0);
+    send_input(cp, sockets[1], "XBATCH 2\r\n");
+    ok(33, cp->State == CSgetxbatch && cp->XBatchSize == 2);
+    CHANclose(cp, "xbatch");
+    close(sockets[1]);
 }
 
 __attribute__((__noreturn__)) static void
 wakeup(CHANNEL *cp)
 {
-    ok(13, true);
-    ok_string(14, "some random text", cp->Argument);
+    ok(19, true);
+    ok_string(20, "some random text", cp->Argument);
     CHANclose(cp, CHANname(cp));
-    ok_int(15, CTfree, cp->Type);
+    ok_int(21, CTfree, cp->Type);
+    test_compaction();
+    test_xbatch_size();
+    test_close_nntp();
+    test_wip();
+    ok(43, checkpoint_ok);
+    ok(44, duration_ok);
+
+    /* The reader ran at the first status deadline.  A wall clock step
+       alone must not cause another report. */
+    ok(45, unlink(status_file) == 0);
+    Now.tv_sec += 3600;
+    STATUSmainloophook();
+    ok(46, unlink(status_file) < 0 && errno == ENOENT);
+    free(status_file);
+    rmdir(innconf->pathlog);
     CHANshutdown();
     unlink("output");
     exit(0);
+}
+
+/* ARTstore fills the header buffer of an NNTP channel when a feed uses the
+   H item of the W flag.  Closing the channel must free it, as CHANcreate
+   overwrites the channel when its slot is reused. */
+static void
+test_close_nntp(void)
+{
+    CHANNEL *cp;
+    int fd;
+
+    fd = open("/dev/null", O_RDONLY);
+    if (fd < 0)
+        sysdie("cannot open /dev/null");
+    if (!isvalidfd(fd))
+        sysdie("file descriptor %d too high (see rlimitnofile in inn.conf)",
+               fd);
+    cp = CHANcreate(fd, CTnntp, CSgetcmd, reader, NULL);
+    buffer_set(&cp->Data.Headers, "Path: test\n", strlen("Path: test\n"));
+    ok(34, cp->Data.Headers.data != NULL);
+    SCHANadd(cp, 60, NULL, wakeup, NULL);
+    Now.tv_sec -= 300;
+    ok(35, CHANidle(cp) == 0 && cp->LastActive == Now.tv_sec + 300);
+    ok(36, CHANwaketime(cp) == Now.tv_sec + 60);
+    SCHANremove(cp);
+    message_handlers_notice(1, record_duration);
+    CHANclose(cp, "test nntp");
+    message_handlers_notice(0);
+    Now.tv_sec += 300;
+    ok(37, cp->Data.Headers.data == NULL);
+    ok(38, cp->Data.Headers.size == 0 && cp->Data.Headers.used == 0
+               && cp->Data.Headers.left == 0);
+}
+
+
+/* Clock changes must neither release a new offer nor keep an old one
+   reserved.  The same channel retains the reservation until expiry. */
+static void
+test_wip(void)
+{
+    const char *id = "<wip@example.com>";
+    CHANNEL owner;
+    CHANNEL peer;
+    WIP *wp;
+
+    memset(&owner, 0, sizeof(owner));
+    memset(&peer, 0, sizeof(peer));
+    WIPnew(id, &owner);
+    Now.tv_sec += 3600;
+    ok(39, WIPinprogress(id, &peer, true));
+    WIPfree(WIPbyid(id));
+    Now.tv_sec -= 3600;
+
+    wp = WIPnew(id, &owner);
+    wp->StartTick -= innconf->wipcheck;
+    Now.tv_sec -= 3600;
+    ok(40, !WIPinprogress(id, &peer, true) && WIPbyid(id)->Chan == &owner);
+    wp->StartTick -= innconf->wipexpire - innconf->wipcheck + 1;
+    ok(41, !WIPinprogress(id, &peer, true) && WIPbyid(id)->Chan == &peer);
+    WIPfree(WIPbyid(id));
+    Now.tv_sec += 3600;
+
+    /* A transfer that began at elapsed second zero still extends the
+       reservation by the channel's longest transfer time. */
+    owner.ArtActive = true;
+    owner.ArtBeg = 0;
+    owner.ArtMax = innconf->wipexpire;
+    wp = WIPnew(id, &owner);
+    wp->StartTick -= innconf->wipcheck;
+    ok(42, WIPinprogress(id, &peer, true));
+    WIPfree(WIPbyid(id));
 }

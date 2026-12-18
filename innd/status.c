@@ -50,31 +50,15 @@ typedef struct _STATUS {
     struct _STATUS *next;
 } STATUS;
 
-static unsigned long STATUSlast_time;
+static time_t STATUSlast_time;
 static char start_time[50];
-
-static unsigned long
-STATUSgettime(void)
-{
-    static int init = 0;
-    static struct timeval start_tv;
-    struct timeval tv;
-
-    if (!init) {
-        gettimeofday(&start_tv, NULL);
-        init++;
-    }
-    gettimeofday(&tv, NULL);
-    return ((tv.tv_sec - start_tv.tv_sec) * 1000
-            + (tv.tv_usec - start_tv.tv_usec) / 1000);
-}
 
 void
 STATUSinit(void)
 {
     time_t now;
 
-    STATUSlast_time = STATUSgettime(); /* First invocation */
+    STATUSlast_time = CHANtick();
     now = time(NULL);
     strlcpy(start_time, ctime(&now), sizeof(start_time));
 }
@@ -141,6 +125,8 @@ STATUSsummary(void)
 
     tmp = head = NULL;
     for (i = 0; (cp = CHANiter(&i, CTnntp)) != NULL;) {
+        time_t age = CHANtick() - cp->StartedTick;
+
         strlcpy(TempString,
                 cp->Address.ss_family == 0 ? "localhost" : RChostname(cp),
                 sizeof(TempString));
@@ -199,10 +185,10 @@ STATUSsummary(void)
             }
         }
 
-        if (Now.tv_sec - cp->Started > status->seconds)
-            status->seconds = Now.tv_sec - cp->Started;
-        if (Now.tv_sec - cp->Started > seconds)
-            seconds = Now.tv_sec - cp->Started;
+        if (age > status->seconds)
+            status->seconds = age;
+        if (age > seconds)
+            seconds = age;
         status->accepted += cp->Received;
         accepted += cp->Received;
         status->refused += cp->Refused;
@@ -322,7 +308,7 @@ STATUSsummary(void)
     if (innconf->logstatus) {
         notice("%s status seconds %lu accepted %lu "
                "refused %lu rejected %lu duplicate %lu "
-               "accepted size %llu duplicate size %llu rejected size %llu\n",
+               "accepted size %llu duplicate size %llu rejected size %llu",
                "ME", (unsigned long) seconds, accepted, refused, rejected,
                duplicate, size, DuplicateSize, RejectSize);
     }
@@ -374,14 +360,13 @@ STATUSsummary(void)
         fputc('\n', F);
 
         if (innconf->logstatus) {
-            notice(
-                "%s status seconds %lu accepted %lu "
-                "refused %lu rejected %lu duplicate %lu "
-                "accepted size %llu duplicate size %llu rejected size %llu\n",
-                status->name, (unsigned long) status->seconds,
-                status->accepted, status->refused, status->rejected,
-                status->Duplicate, status->Size, status->DuplicateSize,
-                status->RejectSize);
+            notice("%s status seconds %lu accepted %lu "
+                   "refused %lu rejected %lu duplicate %lu "
+                   "accepted size %llu duplicate size %llu rejected size %llu",
+                   status->name, (unsigned long) status->seconds,
+                   status->accepted, status->refused, status->rejected,
+                   status->Duplicate, status->Size, status->DuplicateSize,
+                   status->RejectSize);
         }
 
         tmp = status->next;
@@ -401,14 +386,9 @@ STATUSsummary(void)
 void
 STATUSmainloophook(void)
 {
-    unsigned long now;
-
-    if (innconf->status == 0)
-        return;
-    now = STATUSgettime();
-
-    if (now - STATUSlast_time > (innconf->status * 1000)) {
+    if (innconf->status != 0
+        && (unsigned long) (CHANtick() - STATUSlast_time) >= innconf->status) {
         STATUSsummary();
-        STATUSlast_time = now;
+        STATUSlast_time = CHANtick();
     }
 }

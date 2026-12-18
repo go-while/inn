@@ -6,6 +6,7 @@
 */
 
 #include "portable/system.h"
+#include "portable/clock.h"
 
 #include "portable/setproctitle.h"
 #include "portable/socket.h"
@@ -18,7 +19,9 @@
 #if HAVE_GETSPNAM
 #    include <shadow.h>
 #endif
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 
 /* Needed on AIX 4.1 to get fd_set and friends. */
 #if HAVE_SYS_SELECT_H
@@ -113,6 +116,7 @@ static double STATstart;
 static double STATfinish;
 static char *PushedBack;
 static volatile sig_atomic_t ChangeTrace;
+static volatile sig_atomic_t GotPipe;
 static bool DaemonMode = false;
 static bool ForeGroundMode = false;
 static const char *HostErrorStr;
@@ -205,9 +209,12 @@ ExitWithStats(int x, bool readconf)
     double usertime;
     double systime;
 
+    /* Ignore further write failures during shutdown. */
+    xsignal(SIGPIPE, SIG_IGN);
+    GotPipe = 0;
     line_free(&NNTPline);
     fflush(stdout);
-    STATfinish = TMRnow_double();
+    STATfinish = inn_deadline_seconds();
     if (GetResourceUsage(&usertime, &systime) < 0) {
         usertime = 0;
         systime = 0;
@@ -235,15 +242,16 @@ ExitWithStats(int x, bool readconf)
         }
     }
     if (ARTget)
-        syslog(L_NOTICE, "%s artstats get %ld time %ld size %ld", Client.host,
-               ARTget, ARTgettime, ARTgetsize);
+        syslog(L_NOTICE, "%s artstats get %llu time %ld size %llu",
+               Client.host, ARTget, ARTgettime, ARTgetsize);
     if (!readconf && PERMaccessconf && PERMaccessconf->nnrpdoverstats
         && OVERcount)
         syslog(L_NOTICE,
-               "%s overstats count %ld hit %ld miss %ld time %ld size %ld dbz "
-               "%ld seek %ld get %ld artcheck %ld",
-               Client.host, OVERcount, OVERhit, OVERmiss, OVERtime, OVERsize,
-               OVERdbz, OVERseek, OVERget, OVERartcheck);
+               "%s overstats count %llu hit %llu miss %llu time %lld "
+               "size %llu dbz %ld seek %ld get %ld artcheck %lld",
+               Client.host, OVERcount, OVERhit, OVERmiss,
+               (long long) (OVERtime / 1000), OVERsize, OVERdbz, OVERseek,
+               OVERget, (long long) (OVERartcheck / 1000));
 
 #ifdef HAVE_OPENSSL
     if (tls_conn) {
@@ -264,7 +272,7 @@ ExitWithStats(int x, bool readconf)
 #endif /* HAVE_SASL */
 
 #if defined(HAVE_ZLIB)
-    if (compression_layer_on) {
+    if (compression_layer_on && !tls_compression_on) {
         inflateEnd(zstream_in);
         free(zstream_in);
         free(zbuf_in);
@@ -274,10 +282,11 @@ ExitWithStats(int x, bool readconf)
     }
 #endif /* HAVE_ZLIB */
 
+    /* Standard input is the client socket in both daemon and inetd mode.
+       Shut it down before hook cleanup can flush output or wait for threads.
+       This also disconnects any duplicates of the socket. */
+    shutdown(STDIN_FILENO, SHUT_RDWR);
     if (DaemonMode) {
-        shutdown(STDIN_FILENO, 2);
-        shutdown(STDOUT_FILENO, 2);
-        shutdown(STDERR_FILENO, 2);
         close(STDIN_FILENO);
         close(STDOUT_FILENO);
         close(STDERR_FILENO);
@@ -698,7 +707,7 @@ write_buffer(const char *buff, ssize_t len)
     p = buff;
 
 #if defined(HAVE_ZLIB)
-    if (compression_layer_on) {
+    if (compression_layer_on && !tls_compression_on) {
         int r;
 
         zstream_out->next_in = (unsigned char *) p;
@@ -734,7 +743,7 @@ write_buffer(const char *buff, ssize_t len)
     }
 #endif /* HAVE_ZLIB */
 
-    while (len > 0) {
+    while (len > 0 && !GotPipe) {
         const char *out;
         unsigned outlen;
 
@@ -796,6 +805,7 @@ write_buffer(const char *buff, ssize_t len)
     }
 
     TMRstop(TMR_NNTPWRITE);
+    CheckPipe();
 }
 
 
@@ -805,28 +815,40 @@ write_buffer(const char *buff, ssize_t len)
 static void __attribute__((__format__(printf, 1, 0)))
 VPrintf(const char *fmt, va_list args, int dotrace)
 {
-    char buff[2048], *p;
+    char buff[2048], *output, *p;
+    va_list args_copy;
+    int status;
     ssize_t len;
 
-    len = vsnprintf(buff, sizeof(buff), fmt, args);
-    if (len < 0)
+    va_copy(args_copy, args);
+    status = vsnprintf(buff, sizeof(buff), fmt, args_copy);
+    va_end(args_copy);
+    output = buff;
+    if (status < 0) {
+        buff[0] = '\0';
         len = 0;
-    else if ((size_t) len >= sizeof(buff))
-        len = sizeof(buff) - 1;
-    write_buffer(buff, len);
+    } else if ((size_t) status >= sizeof(buff)) {
+        xvasprintf(&output, fmt, args);
+        len = status;
+    } else {
+        len = status;
+    }
+    write_buffer(output, len);
 
     if (dotrace && Tracing) {
         int oerrno = errno;
 
-        /* Copy output, but strip trailing CR-LF.  Note we're assuming here
-         * that no output line can ever be longer than 2045 characters. */
-        p = buff + strlen(buff) - 1;
-        while (p >= buff && (*p == '\n' || *p == '\r'))
-            *p-- = '\0';
-        syslog(L_TRACE, "%s > %s", Client.host, buff);
+        /* Strip trailing CR-LF from the output copied to the trace. */
+        p = output + len;
+        while (p > output && (p[-1] == '\n' || p[-1] == '\r'))
+            p--;
+        *p = '\0';
+        syslog(L_TRACE, "%s > %s", Client.host, output);
 
         errno = oerrno;
     }
+    if (output != buff)
+        free(output);
 }
 
 
@@ -891,12 +913,20 @@ ToggleTrace(int s NO_SIGACTION_UNUSED)
 }
 
 /*
-**  Got a SIGPIPE; exit cleanly.
+**  A write may still be inside stdio or TLS.  Leave logging, timers and
+**  connection cleanup to the caller once the write has returned.
 */
-__attribute__((__noreturn__)) static void
+static void
 CatchPipe(int s UNUSED)
 {
-    ExitWithStats(0, false);
+    GotPipe = 1;
+}
+
+void
+CheckPipe(void)
+{
+    if (GotPipe)
+        ExitWithStats(0, false);
 }
 
 
@@ -906,6 +936,7 @@ CatchPipe(int s UNUSED)
 static void
 WaitChild(int s NO_SIGACTION_UNUSED)
 {
+    int saved_errno = errno;
     int pid;
 
     for (;;) {
@@ -916,6 +947,43 @@ WaitChild(int s NO_SIGACTION_UNUSED)
 #ifndef HAVE_SIGACTION
     xsignal(s, WaitChild);
 #endif
+    errno = saved_errno;
+}
+
+
+/* Both daemon modes wait here before this process has a client to serve.
+   A resource shortage can leave a connection queued and the socket readable,
+   so wait a second before trying again in that case. */
+static int
+AcceptConnection(const int *fds, unsigned int count, const fd_set *listeners,
+                 int maxfd)
+{
+    unsigned int i;
+    int fd;
+
+    for (;;) {
+        fd_set ready = *listeners;
+
+        if (select(maxfd + 1, &ready, NULL, NULL, NULL) <= 0)
+            continue;
+        for (i = 0; i < count; i++) {
+            if (fds[i] < 0 || !FD_ISSET(fds[i], &ready))
+                continue;
+            fd = accept(fds[i], NULL, NULL);
+            if (fd >= 0)
+                return fd;
+            if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS
+                || errno == ENOMEM) {
+                struct timespec delay = {1, 0};
+
+                syslog(L_ERROR, "can't accept (waiting): %m");
+                /* A child exiting must not shorten the retry delay. */
+                while (nanosleep(&delay, &delay) < 0 && errno == EINTR)
+                    ;
+                break;
+            }
+        }
+    }
 }
 
 
@@ -967,6 +1035,11 @@ Usage(void)
 }
 
 
+/* Tests rename main when linking their own entry point. */
+#ifdef main
+int main(int, char **);
+#endif
+
 int
 main(int argc, char *argv[])
 {
@@ -988,9 +1061,8 @@ main(int argc, char *argv[])
     char *ListenAddr = NULL;
     char *ListenAddr6 = NULL;
     int *lfds;
-    fd_set lfdset, lfdsetread;
+    fd_set lfdset;
     unsigned int lfdcount;
-    int lfdreadcount;
     bool lfdokay;
     int lfdmax = 0;
     int fd = -1;
@@ -1003,6 +1075,7 @@ main(int argc, char *argv[])
 
     int respawn = 0;
 
+    umask(NEWSUMASK);
     setproctitle_init(argc, argv);
 
     /* Parse arguments.  Must xstrdup() optarg if used because setproctitle
@@ -1243,28 +1316,7 @@ main(int argc, char *argv[])
                     --respawn;
                     pid = fork();
                     if (pid == 0) {
-                        do {
-                            fd = -1;
-
-                            /* Copy the master set because lfdsetread
-                             * will be modified. */
-                            lfdsetread = lfdset;
-                            lfdreadcount = select(lfdmax + 1, &lfdsetread,
-                                                  NULL, NULL, NULL);
-
-                            if (lfdreadcount > 0) {
-                                for (j = 0; j < lfdcount; j++) {
-                                    if (FD_ISSET(lfds[j], &lfdsetread)) {
-                                        fd = accept(lfds[j], NULL, NULL);
-                                        /* Only handle the first match.  Future
-                                         * calls to select() will handle
-                                         * possible other matches. */
-                                        if (fd >= 0)
-                                            break;
-                                    }
-                                }
-                            }
-                        } while (fd < 0);
+                        fd = AcceptConnection(lfds, lfdcount, &lfdset, lfdmax);
                         break;
                     }
                 }
@@ -1281,27 +1333,7 @@ main(int argc, char *argv[])
         } else {
             /* Fork on demand. */
             do {
-                fd = -1;
-
-                /* Copy the master set because lfdsetread will be modified. */
-                lfdsetread = lfdset;
-                lfdreadcount =
-                    select(lfdmax + 1, &lfdsetread, NULL, NULL, NULL);
-
-                if (lfdreadcount > 0) {
-                    for (j = 0; j < lfdcount; j++) {
-                        if (FD_ISSET(lfds[j], &lfdsetread)) {
-                            fd = accept(lfds[j], NULL, NULL);
-                            /* Only handle the first match.  Future calls
-                             * to select() will handle possible other matches.
-                             */
-                            if (fd >= 0)
-                                break;
-                        }
-                    }
-                }
-                if (fd < 0)
-                    continue;
+                fd = AcceptConnection(lfds, lfdcount, &lfdset, lfdmax);
 
                 for (j = 0; j <= innconf->maxforks && (pid = fork()) < 0;
                      j++) {
@@ -1334,7 +1366,7 @@ main(int argc, char *argv[])
         dup2(0, 2);
         if (innconf->timer != 0)
             TMRinit(TMR_MAX);
-        STATstart = TMRnow_double();
+        STATstart = inn_deadline_seconds();
         SetupDaemon();
 
         /* If we are a daemon, innd didn't make us nice, so be nice kids. */
@@ -1350,7 +1382,7 @@ main(int argc, char *argv[])
     } else {
         if (innconf->timer != 0)
             TMRinit(TMR_MAX);
-        STATstart = TMRnow_double();
+        STATstart = inn_deadline_seconds();
         SetupDaemon();
         /* Arrange to toggle tracing. */
         xsignal(SIGHUP, ToggleTrace);
@@ -1495,6 +1527,7 @@ main(int argc, char *argv[])
         TMRstart(TMR_NNTPWRITE);
         fflush(stdout);
         TMRstop(TMR_NNTPWRITE);
+        CheckPipe();
         if (ChangeTrace) {
             Tracing = Tracing ? false : true;
             syslog(L_TRACE, "trace %sabled", Tracing ? "en" : "dis");

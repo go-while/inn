@@ -8,6 +8,7 @@
 */
 
 #include "portable/system.h"
+#include "portable/clock.h"
 
 #include "portable/socket.h"
 #include <ctype.h>
@@ -39,7 +40,6 @@
 #include "inn/paths.h"
 #include "inn/qio.h"
 #include "inn/storage.h"
-#include "inn/timer.h"
 #include "inn/wire.h"
 
 #define OUTPUT_BUFFER_SIZE (16 * 1024)
@@ -355,7 +355,7 @@ ExitWithStats(int x)
         REMwrite(QUIT, strlen(QUIT), false);
         REMflush();
     }
-    STATend = TMRnow_double();
+    STATend = inn_deadline_seconds();
     if (GetResourceUsage(&usertime, &systime) < 0) {
         usertime = 0;
         systime = 0;
@@ -797,10 +797,10 @@ CATCHalarm(int s UNUSED)
 static bool
 check(int i)
 {
-    char buff[NNTP_MAXLEN_COMMAND];
+    char buff[NNTP_MAXLEN_COMMAND] = "CHECK ";
 
     /* Send "CHECK <mid>" to the other system. */
-    snprintf(buff, sizeof(buff), "CHECK %s", stbuf[i].st_id);
+    strlcat(buff, stbuf[i].st_id, sizeof(buff));
     if (!REMwrite(buff, (int) strlen(buff), false)) {
         syswarn("cannot check article");
         return true;
@@ -829,7 +829,7 @@ check(int i)
 static bool
 takethis(int i)
 {
-    char buff[NNTP_MAXLEN_COMMAND];
+    char buff[NNTP_MAXLEN_COMMAND] = "TAKETHIS ";
 
     if (!stbuf[i].st_art) {
         warn("internal error: null article for %s in takethis",
@@ -837,7 +837,7 @@ takethis(int i)
         return true;
     }
     /* Send "TAKETHIS <mid>" to the other system. */
-    snprintf(buff, sizeof(buff), "TAKETHIS %s", stbuf[i].st_id);
+    strlcat(buff, stbuf[i].st_id, sizeof(buff));
     if (!REMwrite(buff, (int) strlen(buff), false)) {
         syswarn("cannot send TAKETHIS");
         return true;
@@ -1257,7 +1257,7 @@ main(int ac, char *av[])
     REMbuffptr = REMbuffer;
 
     /* Start timing. */
-    STATbegin = TMRnow_double();
+    STATbegin = inn_deadline_seconds();
 
     if (!Purging) {
         /* Open a connection to the remote server. */

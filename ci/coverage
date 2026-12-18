@@ -10,26 +10,37 @@ report_dir=$1
 ./configure CC='gcc --coverage' CFLAGS='-O0 -g -DDEBUG=1' \
     --disable-hardening-flags --with-perl --with-python
 jobs=$(nproc)
-make -j"$jobs"
-# The optional target normally adds the optimized warning flags.
-make -C frontends -j"$jobs" optional WARNINGS=
 # The POD and Perl tests also check the scripts generated under contrib.
-make -C contrib -j"$jobs"
-make -C tests -j"$jobs" test
+make -j"$jobs" warnings optional contrib-all WARNINGS=-Werror
+make -j"$jobs" warnings test WARNINGS=-Werror
 
 mkdir -p "$report_dir"
 for component in authprogs backends contrib control expire frontends \
     history innd innfeed lib nnrpd storage; do
     set -- "$component"
     case "$component" in
-        innfeed)
-            # Report the lexer and parser sources, omitting generated C.
-            set -- "$@" --exclude 'innfeed/(config_[ly]|lex\.yy|y\.tab)\.[ch]$'
-            ;;
-        lib)
-            # Some tests compile their own copies of library sources.
-            set -- "$@" tests/lib
-            ;;
+    authprogs)
+        # The ident response and radius tests build private copies of the
+        # production sources.
+        set -- "$@" tests/authprogs
+        ;;
+    innfeed)
+        # Some tests include host.c, connection.c, endpoint.c or tape.c
+        # directly.  Include their objects and omit generated lexer and
+        # parser C.
+        set -- "$@" tests/innfeed \
+            --exclude 'innfeed/(config_[ly]|lex\.yy|y\.tab)\.[ch]$'
+        ;;
+    frontends)
+        set -- "$@" tests/clients tests/overview
+        ;;
+    storage)
+        set -- "$@" tests/overview tests/storage
+        ;;
+    innd | lib | nnrpd)
+        # Some tests compile their own copies of these sources.
+        set -- "$@" "tests/$component"
+        ;;
     esac
     gcovr --root . --filter "$component/" \
         --html-details "$report_dir/$component.html" \

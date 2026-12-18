@@ -3,8 +3,8 @@
 */
 
 #include "portable/system.h"
+#include "portable/clock.h"
 
-#include <assert.h>
 #include <ctype.h>
 #include <limits.h>
 #include <sys/stat.h>
@@ -65,7 +65,7 @@ PushIOvHelper(struct iovec *vec, int *countp)
     TMRstart(TMR_NNTPWRITE);
 
 #if defined(HAVE_ZLIB)
-    if (compression_layer_on) {
+    if (compression_layer_on && !tls_compression_on) {
         int i;
 
         for (i = 0; i < *countp; i++) {
@@ -123,6 +123,7 @@ PushIOvHelper(struct iovec *vec, int *countp)
 #endif
 
     TMRstop(TMR_NNTPWRITE);
+    CheckPipe();
 
     if (result == -1) {
         /* We can't recover, since we can't resynchronise with our
@@ -132,54 +133,59 @@ PushIOvHelper(struct iovec *vec, int *countp)
     *countp = 0;
 }
 
+/* Limit both buffered and vectored replies in chunks of at most one
+   second's allowance.  A write counts towards the delay for its chunk. */
 static void
-PushIOvRateLimited(void)
+PushIOvRateLimited(struct iovec *vec, int count)
 {
-    double start, end, elapsed, target;
-    struct iovec newiov[IOV_MAX > 1024 ? 1024 : IOV_MAX];
-    int newiov_len;
-    int sentiov;
-    int i;
-    int bytesfound;
-    int chunkbittenoff;
-    struct timeval waittime;
+    struct iovec chunk[ARRAY_SIZE(iov)];
+    size_t rate = MaxBytesPerSecond;
 
-    while (queued_iov) {
-        bytesfound = newiov_len = 0;
-        sentiov = 0;
-        for (i = 0; (i < queued_iov) && (bytesfound < MaxBytesPerSecond);
-             i++) {
-            if ((signed) iov[i].iov_len + bytesfound > MaxBytesPerSecond) {
-                chunkbittenoff = MaxBytesPerSecond - bytesfound;
-                newiov[newiov_len].iov_base = iov[i].iov_base;
-                newiov[newiov_len++].iov_len = chunkbittenoff;
-                iov[i].iov_base = (char *) iov[i].iov_base + chunkbittenoff;
-                iov[i].iov_len -= chunkbittenoff;
-                bytesfound += chunkbittenoff;
+    while (count > 0) {
+        struct timeval start, now, waittime;
+        int64_t target, remaining;
+        size_t bytes = 0;
+        int n = 0;
+
+        while (count > 0 && bytes < rate) {
+            size_t len = vec->iov_len;
+
+            chunk[n] = *vec;
+            if (len > rate - bytes) {
+                len = rate - bytes;
+                chunk[n].iov_len = len;
+                vec->iov_base = (char *) vec->iov_base + len;
+                vec->iov_len -= len;
             } else {
-                newiov[newiov_len++] = iov[i];
-                sentiov++;
-                bytesfound += iov[i].iov_len;
+                vec++;
+                count--;
+            }
+            bytes += len;
+            n++;
+        }
+
+        target = (int64_t) ((double) bytes / (double) rate * 1000000);
+        start = inn_deadline_now();
+        PushIOvHelper(chunk, &n);
+        now = inn_deadline_now();
+        while ((remaining = target - inn_elapsed_usec(start, now)) > 0) {
+            struct timeval before = now;
+            int64_t idle;
+            int status;
+
+            waittime = inn_timeval_from_usec(remaining);
+            status = select(0, NULL, NULL, NULL, &waittime);
+            now = inn_deadline_now();
+            idle = inn_elapsed_usec(before, now);
+            IDLEtime += (double) idle / 1000000;
+            if (status == 0)
+                break;
+            if (errno != EINTR) {
+                syswarn("%s: select in PushIOvRateLimited failed",
+                        Client.host);
+                break;
             }
         }
-        assert(sentiov <= queued_iov);
-        start = TMRnow_double();
-        PushIOvHelper(newiov, &newiov_len);
-        end = TMRnow_double();
-        target = (double) bytesfound / (double) MaxBytesPerSecond;
-        elapsed = end - start;
-        if (elapsed < 1 && elapsed < target) {
-            waittime.tv_sec = 0;
-            waittime.tv_usec = (long) ((target - elapsed) * 1e6);
-            start = TMRnow_double();
-            if (select(0, NULL, NULL, NULL, &waittime) != 0)
-                syswarn("%s: select in PushIOvRateLimit failed", Client.host);
-            end = TMRnow_double();
-            IDLEtime += end - start;
-        }
-        memmove(iov, &iov[sentiov],
-                (queued_iov - sentiov) * sizeof(struct iovec));
-        queued_iov -= sentiov;
     }
 }
 
@@ -189,9 +195,10 @@ PushIOv(void)
     TMRstart(TMR_NNTPWRITE);
     fflush(stdout);
     TMRstop(TMR_NNTPWRITE);
-    if (MaxBytesPerSecond != 0)
-        PushIOvRateLimited();
-    else
+    if (MaxBytesPerSecond > 0) {
+        PushIOvRateLimited(iov, queued_iov);
+        queued_iov = 0;
+    } else
         PushIOvHelper(iov, &queued_iov);
 }
 
@@ -210,7 +217,7 @@ SendIOv(const char *p, int len)
     }
     iov[queued_iov].iov_base = (char *) p;
     iov[queued_iov++].iov_len = len;
-    if (queued_iov == IOV_MAX)
+    if ((size_t) queued_iov == ARRAY_SIZE(iov))
         PushIOv();
 }
 
@@ -220,6 +227,14 @@ static int highwater = 0;
 static void
 PushIOb(void)
 {
+    if (MaxBytesPerSecond > 0 && highwater > 0) {
+        struct iovec vec = {_IO_buffer_, highwater};
+
+        PushIOvRateLimited(&vec, 1);
+        highwater = 0;
+        return;
+    }
+
 #if defined(HAVE_ZLIB)
     /* Last line of a multi-line data block response.
      * Time to flush the compressed output stream. */
@@ -358,7 +373,8 @@ bool
 ARTinstorebytoken(TOKEN token)
 {
     ARTHANDLE *art;
-    struct timeval stv, etv;
+    struct timeval stv = {0, 0};
+    bool overstats;
 
     /* Fast path: if both expiretombstone and nnrpdcheckart are
      * enabled and the cache loads, the cancels.tombstone log
@@ -384,14 +400,12 @@ ARTinstorebytoken(TOKEN token)
     }
 
     /* XXX This isn't really overstats, is it? */
-    if (PERMaccessconf->nnrpdoverstats)
-        gettimeofday(&stv, NULL);
+    overstats = PERMaccessconf->nnrpdoverstats;
+    if (overstats)
+        stv = inn_deadline_now();
     art = SMretrieve(token, RETR_STAT);
-    if (PERMaccessconf->nnrpdoverstats) {
-        gettimeofday(&etv, NULL);
-        OVERartcheck += (etv.tv_sec - stv.tv_sec) * 1000;
-        OVERartcheck += (etv.tv_usec - stv.tv_usec) / 1000;
-    }
+    if (overstats)
+        OVERartcheck += inn_elapsed_usec(stv, inn_deadline_now());
     if (art) {
         SMfreearticle(art);
         return true;
@@ -473,13 +487,37 @@ ARTopenbyid(char *msg_id, ARTNUM *ap, bool final)
 }
 
 /*
+**  Find the folding whitespace after the Xref server name.  The field body
+**  ends at end (exclusive), before its terminating CRLF.
+*/
+static const char *
+xref_separator(const char *p, const char *end)
+{
+    while (p < end && isspace((unsigned char) *p))
+        p++;
+    for (; p < end; p++) {
+        if (ISWHITE(*p))
+            return p;
+        if (*p == '\r' || *p == '\n') {
+            if (end - p >= 3 && *p == '\r' && p[1] == '\n' && ISWHITE(p[2]))
+                return p;
+            if (end - p >= 2 && ISWHITE(p[1]))
+                return p;
+            break;
+        }
+    }
+    return NULL;
+}
+
+
+/*
 **  Send a (part of) a file to stdout, doing newline and dot conversion.
 */
 static void
 ARTsendmmap(SENDTYPE what)
 {
     const char *p, *q, *r;
-    const char *s, *path, *xref, *endofpath;
+    const char *s, *path, *xref, *endofpath, *endofxref;
     char lastchar;
 
     ARTcount++;
@@ -532,34 +570,37 @@ ARTsendmmap(SENDTYPE what)
                 return;
             }
         }
-        endofpath = wire_endheader(path, ARThandle->data + ARThandle->len - 1);
-        if (endofpath == NULL) {
+        /* The scan selecting the part to send also defines the valid range
+         * for all rewrite pointers.  In particular, do not mix its bare-LF
+         * boundary with wire_findheader()'s CRLF boundary. */
+        if (path >= p || xref >= p) {
             SendIOv(".\r\n", 3);
             ARTgetsize += 3;
             PushIOv();
             ARTget++;
             return;
         }
-        if ((r = memchr(xref, ' ', p - xref)) == NULL || r == p) {
+        endofpath = wire_endheader(path, p - 1);
+        endofxref = wire_endheader(xref, p - 1);
+        if (endofpath == NULL || endofxref == NULL) {
             SendIOv(".\r\n", 3);
             ARTgetsize += 3;
             PushIOv();
             ARTget++;
             return;
         }
-        /* r points to the first space in the Xref header field body. */
-
-        for (s = path, lastchar = '\0'; s + VirtualPathlen + 1 < endofpath;
-             lastchar = *s++) {
-            if ((lastchar != '\0' && lastchar != '!') || *s != *VirtualPath
-                || strncasecmp(s, VirtualPath, VirtualPathlen - 1) != 0)
-                continue;
-            if (*(s + VirtualPathlen - 1) != '\0'
-                && *(s + VirtualPathlen - 1) != '!')
-                continue;
-            break;
+        /* wire_endheader returns the LF of the terminating CRLF. */
+        r = xref_separator(xref, endofxref - 1);
+        if (r == NULL) {
+            SendIOv(".\r\n", 3);
+            ARTgetsize += 3;
+            PushIOv();
+            ARTget++;
+            return;
         }
-        if (s + VirtualPathlen + 1 < endofpath) {
+        s = ARTfindvirtualpath(path, endofpath - 1, VirtualPath,
+                               VirtualPathlen);
+        if (s != NULL) {
             if (xref > path) {
                 SendIOv(q, path - q);
                 SendIOv(s, xref - s);
@@ -619,21 +660,22 @@ char *
 GetHeader(const char *header, bool stripspaces)
 {
     const char *p, *q, *r, *s, *t;
-    char *w, *wnew, prevchar;
+    char *w, *wnew;
     /* Bogus value here to make sure that it isn't initialized to \n. */
     char lastchar = ' ';
     const char *limit;
     const char *cmplimit;
     static char *retval = NULL;
     static size_t retlen = 0;
-    int headerlen;
+    size_t headerlen;
     bool pathheader = false;
     bool xrefheader = false;
 
-    limit = ARThandle->data + ARThandle->len;
-    cmplimit = ARThandle->data + ARThandle->len - strlen(header) - 1;
-
     headerlen = strlen(header);
+    if (headerlen >= ARThandle->len)
+        return NULL;
+    limit = ARThandle->data + ARThandle->len;
+    cmplimit = limit - headerlen - 1;
     for (p = ARThandle->data; p < cmplimit; p++) {
         if (*p == '\r')
             continue;
@@ -645,8 +687,11 @@ GetHeader(const char *header, bool stripspaces)
              * dot-stuffed, so skip the first char in the search (all the
              * articles are read in wire format when accessed by the storage
              * manager). */
-            if (*header == '.' && *p == '.')
+            if (*header == '.' && *p == '.') {
                 p++;
+                if (p >= cmplimit)
+                    break;
+            }
             if (strncasecmp(p, header, headerlen) == 0 && p[headerlen] == ':'
                 && ISWHITE(p[headerlen + 1])) {
                 p += headerlen + 2;
@@ -664,22 +709,18 @@ GetHeader(const char *header, bool stripspaces)
                                 if (t == limit)
                                     break;
                             }
-                            if ((*t == '\t' || *t == ' ')) {
-                                for (; (t < limit) && ISWHITE(*t); t++)
-                                    ;
-                                q = t;
-                            } else {
+                            if (*t != '\t' && *t != ' ')
                                 break;
-                            }
+                            q = t;
                         } else {
                             break;
                         }
                     }
                 if (q == limit)
                     return NULL;
-                if (strncasecmp("Path", header, headerlen) == 0)
+                if (headerlen == 4 && strcasecmp("Path", header) == 0)
                     pathheader = true;
-                else if (strncasecmp("Xref", header, headerlen) == 0)
+                else if (headerlen == 4 && strcasecmp("Xref", header) == 0)
                     xrefheader = true;
                 if (retval == NULL) {
                     /* Possibly add '!' (a second one) at the end of the
@@ -693,26 +734,8 @@ GetHeader(const char *header, bool stripspaces)
                     }
                 }
                 if (pathheader && (VirtualPathlen > 0)) {
-                    const char *endofpath;
-                    const char *endofarticle;
-
-                    endofarticle = ARThandle->data + ARThandle->len - 1;
-                    endofpath = wire_endheader(p, endofarticle);
-                    if (endofpath == NULL)
-                        return NULL;
-                    for (s = p, prevchar = '\0';
-                         s + VirtualPathlen + 1 < endofpath; prevchar = *s++) {
-                        if ((prevchar != '\0' && prevchar != '!')
-                            || *s != *VirtualPath
-                            || strncasecmp(s, VirtualPath, VirtualPathlen - 1)
-                                   != 0)
-                            continue;
-                        if (*(s + VirtualPathlen - 1) != '\0'
-                            && *(s + VirtualPathlen - 1) != '!')
-                            continue;
-                        break;
-                    }
-                    if (s + VirtualPathlen + 1 < endofpath) {
+                    s = ARTfindvirtualpath(p, q, VirtualPath, VirtualPathlen);
+                    if (s != NULL) {
                         memcpy(retval, s, q - s);
                         *(retval + (int) (q - s)) = '\0';
                     } else {
@@ -722,7 +745,8 @@ GetHeader(const char *header, bool stripspaces)
                         *(retval + (int) (q - p) + VirtualPathlen + 1) = '\0';
                     }
                 } else if (xrefheader && (VirtualPathlen > 0)) {
-                    if ((r = memchr(p, ' ', q - p)) == NULL)
+                    r = xref_separator(p, q);
+                    if (r == NULL)
                         return NULL;
                     for (; (r < q) && isspace((unsigned char) *r); r++)
                         ;
@@ -730,8 +754,9 @@ GetHeader(const char *header, bool stripspaces)
                         return NULL;
                     /* Copy the virtual path without its final '!'. */
                     memcpy(retval, VirtualPath, VirtualPathlen - 1);
-                    memcpy(retval + VirtualPathlen - 1, r - 1, q - r + 1);
-                    *(retval + (int) (q - r) + VirtualPathlen) = '\0';
+                    retval[VirtualPathlen - 1] = ' ';
+                    memcpy(retval + VirtualPathlen, r, q - r);
+                    retval[VirtualPathlen + (q - r)] = '\0';
                 } else {
                     memcpy(retval, p, q - p);
                     *(retval + (int) (q - p)) = '\0';
@@ -1091,7 +1116,7 @@ CMDover(int ac, char *av[])
 {
     bool DidReply, HasNotReplied;
     ARTRANGE range;
-    struct timeval stv, etv;
+    struct timeval stv = {0, 0};
     ARTNUM artnum;
     void *handle;
     char *data, *r;
@@ -1099,7 +1124,7 @@ CMDover(int ac, char *av[])
     int len, useIOb = 0;
     TOKEN token;
     struct cvector *vector = NULL;
-    bool xover, mid;
+    bool xover, mid, overstats;
 
     xover = (strcasecmp(av[0], "XOVER") == 0);
     mid = (ac > 1 && IsValidMessageID(av[1], true, laxmid));
@@ -1147,9 +1172,10 @@ CMDover(int ac, char *av[])
         if (DidReply)
             return;
 
-    if (PERMaccessconf->nnrpdoverstats) {
+    overstats = PERMaccessconf->nnrpdoverstats;
+    if (overstats) {
         OVERcount++;
-        gettimeofday(&stv, NULL);
+        stv = inn_deadline_now();
     }
     if ((handle = (void *) OVopensearch(GRPcur, range.Low, range.High))
         == NULL) {
@@ -1165,14 +1191,12 @@ CMDover(int ac, char *av[])
             Printf(".\r\n");
         return;
     }
-    if (PERMaccessconf->nnrpdoverstats) {
-        gettimeofday(&etv, NULL);
-        OVERtime += (etv.tv_sec - stv.tv_sec) * 1000;
-        OVERtime += (etv.tv_usec - stv.tv_usec) / 1000;
-    }
+    if (overstats) {
+        struct timeval now = inn_deadline_now();
 
-    if (PERMaccessconf->nnrpdoverstats)
-        gettimeofday(&stv, NULL);
+        OVERtime += inn_elapsed_usec(stv, now);
+        stv = now;
+    }
 
     /* If OVSTATICSEARCH is true, then the data returned by OVsearch is only
        valid until the next call to OVsearch.  In this case, we must use
@@ -1181,20 +1205,17 @@ CMDover(int ac, char *av[])
 
     HasNotReplied = true;
     while (OVsearch(handle, &artnum, &data, &len, &token, NULL)) {
-        if (PERMaccessconf->nnrpdoverstats) {
-            gettimeofday(&etv, NULL);
-            OVERtime += (etv.tv_sec - stv.tv_sec) * 1000;
-            OVERtime += (etv.tv_usec - stv.tv_usec) / 1000;
-        }
+        if (overstats)
+            OVERtime += inn_elapsed_usec(stv, inn_deadline_now());
         if (len == 0
             || (PERMaccessconf->nnrpdcheckart && !ARTinstorebytoken(token))) {
-            if (PERMaccessconf->nnrpdoverstats) {
+            if (overstats) {
                 OVERmiss++;
-                gettimeofday(&stv, NULL);
+                stv = inn_deadline_now();
             }
             continue;
         }
-        if (PERMaccessconf->nnrpdoverstats) {
+        if (overstats) {
             OVERhit++;
             OVERsize += len;
         }
@@ -1213,18 +1234,16 @@ CMDover(int ac, char *av[])
         vector = overview_split(data, len, NULL, vector);
         r = overview_get_standard_header(vector, OVERVIEW_MESSAGE_ID);
         if (r == NULL) {
-            if (PERMaccessconf->nnrpdoverstats) {
-                gettimeofday(&stv, NULL);
-            }
+            if (overstats)
+                stv = inn_deadline_now();
             continue;
         }
         cache_add(HashMessageID(r), token);
         free(r);
         if (VirtualPathlen > 0 && overhdr_xref != -1) {
             if ((size_t) (overhdr_xref + 1) >= vector->count) {
-                if (PERMaccessconf->nnrpdoverstats) {
-                    gettimeofday(&stv, NULL);
-                }
+                if (overstats)
+                    stv = inn_deadline_now();
                 continue;
             }
             p = vector->strings[overhdr_xref] + sizeof("Xref: ") - 1;
@@ -1232,9 +1251,8 @@ CMDover(int ac, char *av[])
                 ++p;
             q = memchr(p, ' ', data + len - p);
             if (q == NULL) {
-                if (PERMaccessconf->nnrpdoverstats) {
-                    gettimeofday(&stv, NULL);
-                }
+                if (overstats)
+                    stv = inn_deadline_now();
                 continue;
             }
             /* Copy the virtual path without its final '!'. */
@@ -1253,15 +1271,12 @@ CMDover(int ac, char *av[])
             else
                 SendIOv(data, len);
         }
-        if (PERMaccessconf->nnrpdoverstats)
-            gettimeofday(&stv, NULL);
+        if (overstats)
+            stv = inn_deadline_now();
     }
 
-    if (PERMaccessconf->nnrpdoverstats) {
-        gettimeofday(&etv, NULL);
-        OVERtime += (etv.tv_sec - stv.tv_sec) * 1000;
-        OVERtime += (etv.tv_usec - stv.tv_usec) / 1000;
-    }
+    if (overstats)
+        OVERtime += inn_elapsed_usec(stv, inn_deadline_now());
 
     if (vector)
         cvector_free(vector);
@@ -1287,14 +1302,11 @@ CMDover(int ac, char *av[])
         }
     }
 
-    if (PERMaccessconf->nnrpdoverstats)
-        gettimeofday(&stv, NULL);
+    if (overstats)
+        stv = inn_deadline_now();
     OVclosesearch(handle);
-    if (PERMaccessconf->nnrpdoverstats) {
-        gettimeofday(&etv, NULL);
-        OVERtime += (etv.tv_sec - stv.tv_sec) * 1000;
-        OVERtime += (etv.tv_usec - stv.tv_usec) / 1000;
-    }
+    if (overstats)
+        OVERtime += inn_elapsed_usec(stv, inn_deadline_now());
 }
 
 /*
@@ -1417,9 +1429,15 @@ CMDpat(int ac, char *av[])
                 hdr ? NNTP_OK_HDR : NNTP_OK_HEAD, av[1]);
 
             if ((text = GetHeader(av[1], false)) != NULL
-                && (!pattern || uwildmat_simple(text, pattern)))
-                Printf("%s %s\r\n", hdr ? "0" : p, text);
-            else if (hdr) {
+                && (!pattern || uwildmat_simple(text, pattern))) {
+                const char *number = hdr ? "0" : p;
+
+                SendIOv(number, strlen(number));
+                SendIOv(" ", 1);
+                SendIOv(text, strlen(text));
+                SendIOv("\r\n", 2);
+                PushIOv();
+            } else if (hdr) {
                 /* We always have to answer something with HDR. */
                 Printf("0 \r\n");
             }

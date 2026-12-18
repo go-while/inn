@@ -59,14 +59,50 @@ like:
         :!*,rec.pets.red-ants\
         :Ap,Tm:news2mail!
 
-Please note the use of C<Ap> and the exclusion of the list owner domain
-to protect the list from feeding back new arrivals from the list.
+The exclusion of C<lists.ucsd.edu> keeps B<innd> from feeding an article
+to this mailing-list when its Path header field already contains that
+name.  B<innd> checks exclusions against the Path header field as
+received, without the I<pathhost> it adds when storing the article, so
+excluding the server's own I<pathhost> does not catch articles posted
+locally; use a separate path identity for the gateway.  C<Ap> only
+stops B<innd> from also checking the site name against the Path header
+field; it does not affect the exclusion.
 The site name used in the F<newsfeeds> entry for a mailing-list (above
 C<list-big-red-ants>) must be the same as the first field in an entry in
 F<news2mail.cf>.  For instance:
 
     # newsfeeds-name   list-to-address      [list-sender-address]
     list-big-red-ants  ants@lists.ucsd.edu  news+ants@news.server.org
+
+If list software such as Mailman posts the list's messages through
+B<nnrpd> without a Path header field, the stored Path header field does
+not contain the excluded name, so the exclusion does not match and the
+messages are mailed back to the list.  To make the exclusion match, give
+the address the list software connects from its own groups at the end of
+F<readers.conf>, with I<virtualhost> set to true and I<pathhost> set to
+the excluded name:
+
+    auth "lists" {
+        hosts: "192.0.2.25"
+        default: "<lists>"
+    }
+
+    access "lists" {
+        users: "<lists>"
+        newsgroups: "rec.pets.red-ants"
+        virtualhost: true
+        pathhost: "lists.ucsd.edu"
+    }
+
+B<nnrpd> then adds C<lists.ucsd.edu> to the Path header field of the
+articles posted from that address, so no other client should connect
+from it.  These groups assume that the list software does not
+authenticate.  The I<pathhost> value must differ from the one in
+F<inn.conf>, and I<domain> must be set, in F<inn.conf> or in this access
+group; B<nnrpd> uses that domain in the Injection-Info header field of
+these articles and in the Message-IDs it suggests to that client.  The
+I<virtualhost> parameter also changes what that client sees when
+reading; see readers.conf(5).
 
 =head1 FILES
 

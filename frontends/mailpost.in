@@ -47,6 +47,7 @@ if ($use_syslog) {
         Sys::Syslog::setlogsock('unix')
           if $^O =~ /linux|dec_osf|freebsd|darwin/;
     }
+    eval { require INN::Utils::Syslog; INN::Utils::Syslog::fix_newline() };
     openlog($prog, 'pid', $INN::Config::syslog_facility);
 }
 
@@ -677,6 +678,10 @@ sub append_newsgroups($$) {
 __END__
 
 =encoding utf-8
+
+=for stopwords addr Brister crosspost fromhost hn inews Julien mailpost
+newsmaster nnrpd pathdb pathetc pathhost pathtmp prepended stdin tempdir
+Vixie whitespace Élie
 
 =head1 NAME
 

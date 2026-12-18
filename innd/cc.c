@@ -1029,10 +1029,10 @@ CCnameWriteInfo(struct buffer *buffer, CHANNEL *cp)
         buffer_append_sprintf(buffer, ":reject::");
         break;
     case CTnntp:
-        mode = (cp->MaxCnx > 0 && cp->ActiveCnx == 0) ? "paused" : "";
-        buffer_append_sprintf(
-            buffer, ":%s:%lu:%s", cp->State == CScancel ? "cancel" : "nntp",
-            (unsigned long) (Now.tv_sec - cp->LastActive), mode);
+        mode = cp->HoldUntil != 0 ? "paused" : "";
+        buffer_append_sprintf(buffer, ":%s:%lu:%s",
+                              cp->State == CScancel ? "cancel" : "nntp",
+                              (unsigned long) CHANidle(cp), mode);
         break;
     case CTlocalconn:
         buffer_append_sprintf(buffer, ":localconn::");
@@ -1917,7 +1917,7 @@ CCreader(CHANNEL *cp)
     int written;
 #endif /* defined(HAVE_UNIX_DOMAIN_SOCKETS) */
     int i;
-    char buff[BIG_BUFFER + 2];
+    char buff[ICC_MAXLEN_COMMAND + 2];
     char *argv[SC_MAXFIELDS + 2];
     int argc;
     int len;
@@ -1934,7 +1934,7 @@ CCreader(CHANNEL *cp)
 
 #if defined(HAVE_UNIX_DOMAIN_SOCKETS)
 
-    i = RECVorREAD(CCchan->fd, buff, BIG_BUFFER);
+    i = RECVorREAD(CCchan->fd, buff, ICC_MAXLEN_COMMAND);
     if (i < 0) {
         syslog(L_ERROR, "%s cant recv CCreader %m", LogName);
         return;
@@ -1981,7 +1981,7 @@ CCreader(CHANNEL *cp)
     memcpy(&protocol, buff, sizeof(protocol));
     memcpy(&bufflen, buff + sizeof(protocol), sizeof(bufflen));
     bufflen = ntohs(bufflen);
-    if (bufflen < HEADER_SIZE || bufflen > BIG_BUFFER) {
+    if (bufflen < HEADER_SIZE || bufflen > ICC_MAXLEN_COMMAND) {
         syslog(L_ERROR, "%s cant read CCreader bad length", LogName);
         return;
     }
@@ -2162,10 +2162,10 @@ CCsetup(void)
     }
 #endif /* defined(HAVE_UNIX_DOMAIN_SOCKETS) */
 
-    if (!isvalidfd(i)) {
+    if (CHANfromdescriptor(i) == NULL) {
         syslog(L_FATAL,
-               "%s cant CHANcreate %s: file descriptor %d too high (see "
-               "rlimitnofile in inn.conf)",
+               "%s cant CHANcreate %s: file descriptor %d outside channel "
+               "table",
                LogName, CCpath, i);
         exit(1);
     }

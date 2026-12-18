@@ -174,27 +174,25 @@ typedef ptrdiff_t ssize_t;
 BEGIN_DECLS
 
 /*
- * Handle defining fseeko and ftello.  If HAVE_FSEEKO is defined, the system
- * header files take care of this for us.  Otherwise, see if we're building
- * with large file support.  If we are, we have to provide some real fseeko
- * and ftello implementation; declare them if they're not already declared and
- * we'll use replacement versions in libinn.  If we're not using large files,
- * we can safely just use fseek and ftell.
- *
- * We'd rather use fseeko and ftello unconditionally, even when we're not
- * building with large file support, since they're a better interface.
- * Unfortunately, they're available but not declared on some systems unless
- * building with large file support, the AC_FUNC_FSEEKO Autoconf function
- * always turns on large file support, and our fake declarations won't work on
- * some systems (like HP_UX).  This is the best compromise we've been able to
- * come up with.
+ * With large files enabled, use libinn replacements when stdio.h lacks
+ * usable declarations. A replacement that hides libc's own fseeko or
+ * ftello can recurse when fsetpos or fgetpos calls it. Give the replacement
+ * a private name when libc exports the corresponding symbol.
  */
 #if !HAVE_FSEEKO
 #    if DO_LARGEFILES
-#        if !HAVE_DECL_FSEEKO
+#        if RENAME_FSEEKO
+#            undef fseeko
+#            define fseeko inn_fseeko
+#        endif
+#        if RENAME_FTELLO
+#            undef ftello
+#            define ftello inn_ftello
+#        endif
+#        if RENAME_FSEEKO || !HAVE_DECL_FSEEKO
 extern int fseeko(FILE *, off_t, int);
 #        endif
-#        if !HAVE_DECL_FTELLO
+#        if RENAME_FTELLO || !HAVE_DECL_FTELLO
 extern off_t ftello(FILE *);
 #        endif
 #    else
@@ -219,6 +217,9 @@ extern int symlink(const char *, const char *);
  * HAVE_DECL macros for those functions that may be prototyped but implemented
  * incorrectly or implemented without a prototype.
  */
+#if HAVE_ARC4RANDOM_BUF && !HAVE_DECL_ARC4RANDOM_BUF
+extern void arc4random_buf(void *, size_t);
+#endif
 #if !HAVE_ASPRINTF
 extern int asprintf(char **, const char *, ...)
     __attribute__((__format__(printf, 2, 3)));
@@ -227,6 +228,14 @@ extern int vasprintf(char **, const char *, va_list)
 #endif
 #if !HAVE_DAEMON
 extern int daemon(int, int);
+#endif
+/* Keep the replacement separate from any fortified libc inline. */
+#if !HAVE_GETENTROPY
+#    undef getentropy
+#    define getentropy inn_getentropy
+#endif
+#if !HAVE_GETENTROPY || !HAVE_DECL_GETENTROPY
+extern int getentropy(void *, size_t);
 #endif
 #if !HAVE_DECL_SNPRINTF
 extern int snprintf(char *, size_t, const char *, ...)
