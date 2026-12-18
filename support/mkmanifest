@@ -346,6 +346,7 @@ tests/innd/program-feed.t
 tests/innd/rcident.t
 tests/innd/retry-accept.t
 tests/innd/takethis-fail.t
+tests/innd/tinyleaf-status
 tests/innd/xbatch.t
 tests/innd/xref-realloc.t
 tests/innfeed/article.t

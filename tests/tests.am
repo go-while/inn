@@ -44,7 +44,8 @@ compiled_tests = tests/authprogs/ident.t tests/authprogs/ident-response.t \
     tests/util/innbind.t tests/runtests \
     tests/authprogs/ident-test tests/clients/getlist-active \
     tests/lib/xmalloc tests/overview/ovsqlite-damage.t \
-    tests/overview/ovsqlite-read.t tests/overview/ovsqlite-write.t
+    tests/overview/ovsqlite-read.t tests/overview/ovsqlite-write.t \
+    tests/innd/tinyleaf-status
 check_PROGRAMS += $(compiled_tests)
 EXTRA_PROGRAMS += tests/lib/history-bench
 
@@ -515,3 +516,6 @@ tests-benchmarks: tests/lib/history-bench
 tests-benchmark-history: tests-benchmarks
 	tests/lib/history-bench -n 100M
 tests-warnings: tests-build
+
+tests_innd_tinyleaf_status_SOURCES = tests/innd/tinyleaf-status.c
+tests_innd_tinyleaf_status_LDADD = $(test_libs)

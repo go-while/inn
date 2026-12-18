@@ -29,6 +29,7 @@ innd/program-feed
 innd/rcident
 innd/retry-accept
 innd/takethis-fail
+innd/tinyleaf
 innd/tinyleaf-long
 innd/xbatch
 innd/xref-realloc
