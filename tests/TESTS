@@ -141,6 +141,7 @@ storage/sm
 storage/token
 storage/tradspool-artnum
 storage/tradspool-xpost
+util/actsync-options
 util/convdate
 util/innbind
 util/inncheck

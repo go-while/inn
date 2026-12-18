@@ -512,6 +512,9 @@ process_args(int argc, char *argv[], char **host1, char **host2)
             new_name = optarg;
             break;
         case 'o': /* -o out_type */
+            host1_ign_print = 0;
+            host2_hilow_all = 0;
+            host2_hilow_newgrp = 0;
             switch (optarg[0]) {
             case 'a':
                 o_flag = OUTPUT_ACTIVE;
