@@ -75,6 +75,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netinet/in.h>
 #include <sys/stat.h>
 #ifdef HAVE_SYS_TIME_H
@@ -116,9 +117,8 @@ static int dbzversion = 6; /* for validating .dir file format */
 #endif
 
 #ifdef DO_TAGGED_HASH
-#    define SOF      (sizeof(of_t))
-#    define NOTFOUND ((of_t) - 1)
-#    include <limits.h>
+#    define SOF            (sizeof(of_t))
+#    define NOTFOUND       ((of_t) - 1)
 
 /* MAXDROPBITS is the maximum number of bits dropped from the offset value.
    The least significant bits are dropped.  The space is used to
@@ -551,6 +551,15 @@ dbzsize(off_t contents)
 bool
 dbzagain(const char *name, const char *oldname)
 {
+    return dbzagain_prepare(name, oldname, NULL);
+}
+
+/* A caller replacing old output files must wait until we have read the
+   sizing information.  Different pathnames may name the same index. */
+bool
+dbzagain_prepare(const char *name, const char *oldname,
+                 void (*prepare)(const char *))
+{
     char *fn;
     dbzconfig c;
     bool result;
@@ -626,6 +635,9 @@ dbzagain(const char *name, const char *oldname)
     newsize = dbzsize(top);
     if (!newtable || newsize > c.tsize) /* don't shrink new table */
         c.tsize = newsize;
+
+    if (prepare != NULL)
+        prepare(name);
 
     /* write it out */
     fn = concat(name, dir, (char *) 0);
@@ -960,13 +972,26 @@ dbzfetch(const HASH key, off_t *value)
         offset <<= conf.dropbits;
         if (offset) /* backspace 1 character to read '\n' */
             offset--;
+        if (basef == NULL) {
+            warn("dbzfetch: history text is unavailable");
+            srch.aborted = 1;
+            return false;
+        }
+        clearerr(basef);
         if (fseeko(basef, offset, SEEK_SET) != 0) {
             syswarn("dbzfetch: seek failed");
+            srch.aborted = 1;
             return false;
         }
         keylen = fread(buffer, 1, nb2r, basef);
-        if (keylen < MIN_KEY_LENGTH) {
+        if (ferror(basef)) {
             syswarn("dbzfetch: read failed");
+            srch.aborted = 1;
+            return false;
+        }
+        if (keylen < MIN_KEY_LENGTH) {
+            warn("dbzfetch: history entry is incomplete");
+            srch.aborted = 1;
             return false;
         }
         buffer[keylen] = '\0'; /* terminate the string */
@@ -1054,9 +1079,11 @@ DBZSTORE_RESULT
 dbzstore(const HASH key, off_t data)
 {
 #ifdef DO_TAGGED_HASH
-    of_t value;
+    of_t value, full_value;
+    off_t existing;
 #else
     erec evalue;
+    bool duplicate;
 #endif
 
     if (!opendb) {
@@ -1069,15 +1096,19 @@ dbzstore(const HASH key, off_t data)
     }
 
 #ifdef DO_TAGGED_HASH
-    /* copy the value in to ensure alignment */
-    memcpy(&value, &data, SOF);
+    /* A tag match must be confirmed against the full history key. */
+    if (dbzfetch(key, &existing))
+        return DBZSTORE_EXISTS;
+    if (srch.aborted) {
+        prevp = FRESH;
+        return DBZSTORE_ERROR;
+    }
 
-    /* update maximum offset value if necessary */
-    if (value > conf.vused[0])
-        conf.vused[0] = value;
+    /* copy the value in to ensure alignment */
+    memcpy(&full_value, &data, SOF);
 
     /* now value is in fuzzy format */
-    value >>= conf.dropbits;
+    value = full_value >> conf.dropbits;
     debug("dbzstore: (%ld)", (long) value);
 
     if (!okayvalue(value)) {
@@ -1086,26 +1117,27 @@ dbzstore(const HASH key, off_t data)
         return DBZSTORE_ERROR;
     }
 
-    /* find the place, exploiting previous search if possible */
-    start(&srch, key, prevp);
-    while (search(&srch) != NOTFOUND)
-        continue;
-
+    /* The failed lookup left the search at a vacant slot. */
     prevp = FRESH;
+    if (!set_pag(&srch, value))
+        return DBZSTORE_ERROR;
+    if (full_value > conf.vused[0])
+        conf.vused[0] = full_value;
     conf.used[0]++;
     debug("store: used count %ld", conf.used[0]);
     dirty = 1;
-    if (!set_pag(&srch, value))
-        return DBZSTORE_ERROR;
     return DBZSTORE_OK;
 #else  /* DO_TAGGED_HASH */
 
     /* find the place, exploiting previous search if possible */
     start(&srch, key, prevp);
-    if (search(&srch) == true)
-        return DBZSTORE_EXISTS;
-
+    duplicate = search(&srch);
     prevp = FRESH;
+    if (duplicate)
+        return DBZSTORE_EXISTS;
+    if (srch.aborted)
+        return DBZSTORE_ERROR;
+
     conf.used[0]++;
     debug("store: used count %ld", conf.used[0]);
     dirty = true;
@@ -1134,6 +1166,13 @@ static bool
 getconf(FILE *df, dbzconfig *cp)
 {
     int i;
+    const uintmax_t maxbytes = LONG_MAX < SIZE_MAX ? LONG_MAX : SIZE_MAX;
+#ifdef DO_TAGGED_HASH
+    const size_t record_size = SOF;
+#else
+    const size_t record_size =
+        sizeof(of_t) > sizeof(erec) ? sizeof(of_t) : sizeof(erec);
+#endif
 
     /* empty file, no configuration known */
 #ifdef DO_TAGGED_HASH
@@ -1191,11 +1230,19 @@ getconf(FILE *df, dbzconfig *cp)
         return false;
     }
 #endif /* DO_TAGGED_HASH */
+    if (cp->tsize < 2) {
+        warn("dbz: invalid table size (%ld)", cp->tsize);
+        return false;
+    }
+    if ((uintmax_t) cp->tsize > maxbytes / record_size) {
+        warn("dbz: table size is too large (%ld)", cp->tsize);
+        return false;
+    }
     debug("size %ld", cp->tsize);
 
     /* second line, the usages */
     for (i = 0; i < NUSEDS; i++)
-        if (!fscanf(df, "%ld", &cp->used[i])) {
+        if (fscanf(df, "%ld", &cp->used[i]) != 1) {
             warn("dbz: bad usage value in .dir history file");
             return false;
         }
@@ -1204,7 +1251,7 @@ getconf(FILE *df, dbzconfig *cp)
 #ifdef DO_TAGGED_HASH
     /* third line, the text usages */
     for (i = 0; i < NUSEDS; i++)
-        if (!fscanf(df, "%ld", &cp->vused[i])) {
+        if (fscanf(df, "%ld", &cp->vused[i]) != 1) {
             warn("dbz: bad text usage value in .dir history file");
             return false;
         }
