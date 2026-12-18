@@ -369,7 +369,7 @@ main(int argc, char *argv[])
     /* compare groups from both hosts */
     merge_grps(grp, grplen, host1, host2);
 
-    /* mark for removal, error groups from host1 if -e */
+    /* Remove local error groups unless -k was given. */
     if (!k_flag) {
         /* mark error groups for removal */
         error_mark(grp, grplen, HOSTID1);
@@ -2173,6 +2173,10 @@ error_mark(struct grp *grp, int grplen, int hostid)
         if (grp[i].hostid != hostid) {
             continue;
         }
+
+        /* Alias checks may find errors after applying the ignore file. */
+        if (grp[i].ignore & CHECK_IGNORE)
+            continue;
 
         /* mark for removal if an error group not already removed */
         if (IS_ERROR(grp[i].ignore)) {

@@ -226,9 +226,9 @@ names.
 
 =item B<-d> I<hostid>
 
-This flag causes B<actsync> to ignore newsgroups that have all numeric
-path components.  For example, the following newsgroups have numeric path
-components:
+Treat a name with an all-numeric component as invalid on the specified
+hosts.  B<actsync> skips such remote entries and considers such local
+entries for removal unless B<-k> is given.  Examples include:
 
     alt.prime.chongo.23209
     391581.times.2.to_the.216193.power.-1
@@ -260,6 +260,9 @@ but would not ignore:
     alt.feinstien.acts.like.a.republican
     alt.exon.amendment
     alt.crypto.export.laws
+
+B<actsync> skips remote groups over the limit and considers local
+groups over the limit for removal unless B<-k> is given.
 
 If I<max> is C<0>, then the max level feature is disabled.
 
@@ -329,7 +332,7 @@ be ignored regardless of moderation status.  All newsgroups not matching
 This flag restricts which hosts are affected by the ignore file.  This
 flag may be useful in conjunction with the B<-m> flag.  For example:
 
-    actsync -i actsync.ign -I 2 -m host1 host2
+    actsync -i actsync.ign -I 2 -k -m host1 host2
 
 will keep all newsgroups currently on I<host1>.  It will also only
 compare I<host1> groups with non-ignored newsgroups from I<host2>.
@@ -339,10 +342,14 @@ file specified with B<-i>.
 
 =item B<-k>
 
-By default, any newsgroup on the local host that has an invalid name will
-be considered for removal.  This causes B<actsync> to simply ignore such
-newsgroups.  This flag, used in combination with B<-m>, will prevent any
-newsgroup from being scheduled for removal.
+Suppress removals due to errors in local entries, including names
+rejected by B<-d>, B<-g> or B<-s>.  B<-m> alone does not suppress these
+removals.  Use both B<-k> and B<-m> to prevent all removals.
+
+Name checks precede the ignore file.  If a local alias passes those checks
+and is ignored by the file, a missing target or a loop found by B<-l>
+does not schedule the alias for removal.  However, B<-o a1> still omits
+an explicitly ignored local alias whose target is missing.
 
 =item B<-l> I<hostid>
 
@@ -523,10 +530,10 @@ flag quiets errors from the specified I<hostid>.
 
 =item B<-s> I<size>
 
-If I<size> is greater than 0, then ignore newsgroups with names longer
-than I<size> and ignore newsgroups aliased (by following C<=> chains) to
-names longer than I<size>.  Length checking is performed on both the local
-and remote hosts.
+If I<size> is greater than 0, limit newsgroup names and alias targets
+to I<size> bytes on both hosts.  B<actsync> skips remote entries over
+the limit and considers local entries over the limit for removal unless
+B<-k> is given.  See also B<-l> for checking alias chains.
 
 By default, I<size> is C<0> and thus no length checking is performed.
 
