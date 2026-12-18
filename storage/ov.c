@@ -27,7 +27,7 @@
 #include "inn/vector.h"
 #include "inn/wire.h"
 #include "ovinterface.h"
-#include "ovmethods.h"
+#include "storage/ovmethods.h"
 
 static bool OVdelayrm;
 static OV_METHOD ov;
@@ -38,7 +38,39 @@ bool OVstatall = false;
 bool
 OVopen(int mode)
 {
+    return OVopen_with_fdlimit(mode, 0);
+}
+
+/* Look up the method without opening it or changing the active method. */
+static const OV_METHOD *
+find_method(const char *name)
+{
     int i;
+
+    for (i = 0; i < NUM_OV_METHODS; i++)
+        if (strcmp(name, ov_methods[i].name) == 0)
+            return &ov_methods[i];
+    return NULL;
+}
+
+unsigned long
+OVfdreserve(int fdlimit)
+{
+    const OV_METHOD *method;
+
+    if (innconf == NULL || !innconf->enableoverview
+        || innconf->ovmethod == NULL)
+        return 0;
+    method = find_method(innconf->ovmethod);
+    if (method == NULL || method->fdreserve == NULL)
+        return 0;
+    return method->fdreserve(fdlimit);
+}
+
+bool
+OVopen_with_fdlimit(int mode, int fdlimit)
+{
+    const OV_METHOD *method;
     bool val;
 
     if (ov.open)
@@ -57,16 +89,13 @@ OVopen(int mode)
         warn("ovmethod is not defined");
         return false;
     }
-    for (i = 0; i < NUM_OV_METHODS; i++) {
-        if (!strcmp(innconf->ovmethod, ov_methods[i].name))
-            break;
-    }
-    if (i == NUM_OV_METHODS) {
+    method = find_method(innconf->ovmethod);
+    if (method == NULL) {
         warn("%s is not found for ovmethod", innconf->ovmethod);
         return false;
     }
-    ov = ov_methods[i];
-    val = (*ov.open)(mode);
+    ov = *method;
+    val = (*ov.open)(mode, fdlimit);
     if (atexit(OVclose) < 0) {
         OVclose();
         return false;
@@ -359,14 +388,17 @@ OVgetartinfo(char *group, ARTNUM artnum, TOKEN *token)
 }
 
 bool
-OVexpiregroup(char *group, int *lo, struct history *h)
+OVexpiregroup(char *group, int *lo, void *cookie,
+              bool (*has_token)(void *, const char *))
 {
+    const struct overview_lookup lookup = {OVstatall, cookie, has_token};
+
     if (!ov.open) {
         /* must be opened */
         warn("ovopen must be called first");
         return false;
     }
-    return ((*ov.expiregroup)(group, lo, h));
+    return ov.expiregroup(group, lo, &lookup);
 }
 
 bool
@@ -407,9 +439,6 @@ OVctl(OVCTLTYPE type, void *val)
         return true;
     case OVSTATALL:
         OVstatall = *(bool *) val;
-        return true;
-    case OVTOKENCACHE:
-        OVtokencache = *(struct bloom_filter **) val;
         return true;
     default:
         return ((*ov.ctl)(type, val));
