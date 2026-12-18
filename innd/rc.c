@@ -447,19 +447,7 @@ RCreader(CHANNEL *cp)
     int fd;
     struct sockaddr_storage remote;
     socklen_t size;
-    int i = 0;
     unsigned int j;
-    REMOTEHOST *rp;
-    CHANNEL *new;
-    char *name;
-    long reject_val = 0;
-    char *reject_message;
-    int count;
-    int found;
-    time_t now;
-    CHANNEL tempchan;
-    char buff[SMBUF];
-    char addr[INET6_ADDRSTRLEN];
 
     for (j = 0; j < chanlimit; j++) {
         if (RCchan[j] == cp) {
@@ -475,21 +463,32 @@ RCreader(CHANNEL *cp)
     /* Get the connection. */
     size = sizeof remote;
     if ((fd = accept(cp->fd, (struct sockaddr *) &remote, &size)) < 0) {
-        /* Avoid -Wlogical-op warnings if EWOULDBLOCK == EAGAIN. */
-        if (errno != EWOULDBLOCK)
-            if (errno != EAGAIN)
-                syslog(L_ERROR, "%s cant accept RCreader %m", LogName);
+        CHANacceptfailed(cp, "RCreader");
         return;
     }
 
-    if (!isvalidfd(fd)) {
-        syslog(L_ERROR,
-               "%s cant accept RCreader: file descriptor %d too high (see "
-               "rlimitnofile in inn.conf)",
-               LogName, fd);
-        close(fd);
+    RCaccept(fd, &remote);
+}
+
+/* Set up an accepted connection using the peer's incoming.conf entry. */
+void
+RCaccept(int fd, const struct sockaddr_storage *remote)
+{
+    int i = 0;
+    REMOTEHOST *rp;
+    CHANNEL *new;
+    char *name;
+    long reject_val = 0;
+    char *reject_message;
+    int count;
+    int found;
+    time_t now;
+    CHANNEL tempchan;
+    char buff[SMBUF];
+    char addr[INET6_ADDRSTRLEN];
+
+    if (!CHANaccept(fd, "RCreader"))
         return;
-    }
 
     /* If RemoteTimer is not zero, then check the limits on incoming
        connections on a total and per host basis.
@@ -523,7 +522,7 @@ RCreader(CHANNEL *cp)
 
        Finally, if neither rejection happened, add the entry to the table, and
        continue on as a normal connect. */
-    memcpy(&tempchan.Address, &remote, sizeof(tempchan.Address));
+    memcpy(&tempchan.Address, remote, sizeof(tempchan.Address));
     reject_message = NULL;
     if (RemoteTimer != 0) {
         now = time(NULL);
@@ -539,7 +538,7 @@ RCreader(CHANNEL *cp)
             }
             if (network_sockaddr_equal(
                     (struct sockaddr *) &remotetable[i].Address,
-                    (struct sockaddr *) &remote))
+                    (const struct sockaddr *) remote))
                 found++;
             i = (i + 1) & (REMOTETABLESIZE - 1);
         }
@@ -555,7 +554,7 @@ RCreader(CHANNEL *cp)
                       NNTP_FAIL_TERMINATING);
         } else {
             i = (remotefirst + remotecount) & (REMOTETABLESIZE - 1);
-            memcpy(&remotetable[i].Address, &remote,
+            memcpy(&remotetable[i].Address, remote,
                    sizeof(remotetable[i].Address));
             remotetable[i].Expires = now + RemoteTimer;
             remotecount++;
@@ -569,7 +568,7 @@ RCreader(CHANNEL *cp)
     if (reject_message != NULL) {
         new = CHANcreate(fd, CTreject, CSwritegoodbye, RCrejectreader,
                          RCrejectwritedone);
-        memcpy(&remotetable[i].Address, &remote,
+        memcpy(&remotetable[i].Address, remote,
                sizeof(remotetable[i].Address));
         /* Use cp->Rejected for the response code in CHANclose. */
         new->Rejected = reject_val;
@@ -584,7 +583,7 @@ RCreader(CHANNEL *cp)
     /* See if it's one of our servers. */
     for (name = NULL, rp = RCpeerlist, i = RCnpeerlist; --i >= 0; rp++)
         if (network_sockaddr_equal((struct sockaddr *) &rp->Address,
-                                   (struct sockaddr *) &remote)) {
+                                   (const struct sockaddr *) remote)) {
             name = rp->Name;
             break;
         }
@@ -599,6 +598,21 @@ RCreader(CHANNEL *cp)
                 if (close(fd) < 0)
                     syslog(L_ERROR, "%s cant close %d %m", LogName, fd);
                 return;
+            } else {
+                reject_val = NNTP_ERR_ACCESS;
+                xasprintf(&reject_message, "%d Permission denied",
+                          NNTP_ERR_ACCESS);
+                new = CHANcreate(fd, CTreject, CSwritegoodbye, RCrejectreader,
+                                 RCrejectwritedone);
+                memcpy(&new->Address, remote, sizeof(new->Address));
+                /* Use cp->Rejected for the response code in CHANclose. */
+                new->Rejected = reject_val;
+                RCHANremove(new);
+                WCHANset(new, reject_message, strlen(reject_message));
+                WCHANappend(new, RCterm, strlen(RCterm));
+                WCHANadd(new);
+                free(reject_message);
+                return;
             }
         }
 
@@ -610,26 +624,18 @@ RCreader(CHANNEL *cp)
             new->List = rp->List;
             new->Xbatch = rp->Xbatch;
             new->CanAuthenticate = true; /* Can use AUTHINFO. */
-            new->MaxCnx = rp->MaxCnx;
-            new->HoldTime = rp->HoldTime;
-            memcpy(&new->Address, &remote, sizeof(new->Address));
-            if (new->MaxCnx > 0 && new->HoldTime == 0) {
-                CHANcount_active(new);
-                if ((new->ActiveCnx > new->MaxCnx) && (new->fd > 0)) {
-                    snprintf(buff, sizeof(buff),
-                             "You are limited to %d connection%s", new->MaxCnx,
-                             (new->MaxCnx != 1) ? "s" : "");
-                    NCwriteshutdown(new, buff);
-                    syslog(L_NOTICE, "too many connections from %s",
-                           rp->Label);
-                } else {
-                    NCwritereply(new, (char *) NCgreeting);
-                }
-            } else {
+            memcpy(&new->Address, remote, sizeof(new->Address));
+            if (CHANadmit(new, rp->Label, rp->MaxCnx, rp->HoldTime)) {
                 NCwritereply(new, (char *) NCgreeting);
+            } else {
+                snprintf(buff, sizeof(buff),
+                         "You are limited to %d connection%s", rp->MaxCnx,
+                         rp->MaxCnx == 1 ? "" : "s");
+                NCwriteshutdown(new, buff);
+                syslog(L_NOTICE, "too many connections from %s", rp->Label);
             }
         }
-    } else if (AnyIncoming && !rp->Skip) {
+    } else if (AnyIncoming && (i < 0 || !rp->Skip)) {
         if ((new = NCcreate(fd, false, false)) != NULL) {
             NCwritereply(new, (char *) NCgreeting);
         }
@@ -643,7 +649,7 @@ RCreader(CHANNEL *cp)
         xasprintf(&reject_message, "%d Permission denied", NNTP_ERR_ACCESS);
         new = CHANcreate(fd, CTreject, CSwritegoodbye, RCrejectreader,
                          RCrejectwritedone);
-        memcpy(&new->Address, &remote, sizeof(new->Address));
+        memcpy(&new->Address, remote, sizeof(new->Address));
         /* Use cp->Rejected for the response code in CHANclose. */
         new->Rejected = reject_val;
         RCHANremove(new);
@@ -655,9 +661,9 @@ RCreader(CHANNEL *cp)
     }
 
     if (new != NULL) {
-        memcpy(&new->Address, &remote, sizeof(new->Address));
+        memcpy(&new->Address, remote, sizeof(new->Address));
         network_sockaddr_sprint(addr, sizeof(addr),
-                                (struct sockaddr *) &remote);
+                                (const struct sockaddr *) remote);
         notice("%s connected %d streaming %s", name ? name : addr, new->fd,
                (!StreamingOff && new->Streaming) ? "allowed" : "not allowed");
     }
@@ -806,7 +812,7 @@ RCreadfile(REMOTEHOST_DATA **data, REMOTEHOST **list, int *count,
     REMOTEHOST default_params;
     bool flag, bit, toolong;
 #ifndef HAVE_UNIX_DOMAIN_SOCKETS
-    struct addrinfo hints, *ai;
+    struct addrinfo local_hints, *ai;
     int ret;
 #endif
 
@@ -847,10 +853,10 @@ RCreadfile(REMOTEHOST_DATA **data, REMOTEHOST **list, int *count,
     rp = *list = xmalloc(sizeof(REMOTEHOST));
 
 #if !defined(HAVE_UNIX_DOMAIN_SOCKETS)
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_flags = AI_NUMERICHOST;
-    ret = getaddrinfo("127.0.0.1", NULL, &hints, &ai);
+    memset(&local_hints, 0, sizeof(local_hints));
+    local_hints.ai_family = AF_INET;
+    local_hints.ai_flags = AI_NUMERICHOST;
+    ret = getaddrinfo("127.0.0.1", NULL, &local_hints, &ai);
     if (ret != 0)
         die("%s cant getaddrinfo 127.0.0.1: %s", LogName, gai_strerror(ret));
     memcpy(&rp->Address, ai->ai_addr, ai->ai_addrlen);
@@ -885,8 +891,8 @@ RCreadfile(REMOTEHOST_DATA **data, REMOTEHOST **list, int *count,
     default_params.Xbatch = false;
     default_params.MaxCnx = 0;
     default_params.HoldTime = 0;
-    default_params.Password = xstrdup(NOPASS);
-    default_params.Identd = xstrdup(NOIDENTD);
+    default_params.Password = NOPASS;
+    default_params.Identd = NOIDENTD;
     default_params.Pattern = NULL;
     peer_params.Keysetbit = 0;
 
@@ -1474,9 +1480,6 @@ RCreadfile(REMOTEHOST_DATA **data, REMOTEHOST **list, int *count,
 
     if (Fclose(F) == EOF)
         syslog(L_ERROR, "%s cant fclose %s %m", LogName, filename);
-
-    free(default_params.Password);
-    free(default_params.Identd);
 }
 
 
@@ -1674,23 +1677,6 @@ RChostname(const CHANNEL *cp)
 }
 
 /*
-**  Find the label name of a remote host we've connected to.
-*/
-char *
-RClabelname(CHANNEL *cp)
-{
-    REMOTEHOST *rp;
-    int i;
-
-    for (rp = RCpeerlist, i = RCnpeerlist; --i >= 0; rp++) {
-        if (network_sockaddr_equal((struct sockaddr *) &cp->Address,
-                                   (struct sockaddr *) &rp->Address))
-            return rp->Label;
-    }
-    return NULL;
-}
-
-/*
 **  Is the remote site allowed to post to this group?
 */
 int
@@ -1791,10 +1777,9 @@ RCsetup(void)
             if (sd_is_socket(i, AF_UNSPEC, SOCK_STREAM, 1) <= 0)
                 die("SERVER can't use socket-activated non-AF_INET socket %u",
                     i);
-            if (!isvalidfd(i))
+            if (CHANfromdescriptor(i) == NULL)
                 die("SERVER can't use socket-activated non-AF_INET socket: "
-                    "file descriptor %u too high (see rlimitnofile in "
-                    "inn.conf)",
+                    "file descriptor %u outside channel table",
                     i);
             rc = CHANcreate(i, CTremconn, CSwaiting, RCreader, RCwritedone);
             notice("%s rcsetup %s", LogName, CHANname(rc));
@@ -1855,10 +1840,11 @@ RCsetup(void)
     for (i = 0; i < count; i++) {
         if (fds[i] < 0)
             continue;
-        if (!isvalidfd(fds[i])) {
-            syswarn("SERVER cant listen to socket: file descriptor %d too "
-                    "high (see rlimitnofile in inn.conf)",
-                    fds[i]);
+        if (CHANfromdescriptor(fds[i]) == NULL) {
+            warn("SERVER cant listen to socket: file descriptor %d outside "
+                 "channel table",
+                 fds[i]);
+            close(fds[i]);
             continue;
         }
         if (listen(fds[i], innconf->maxlisten) < 0) {
