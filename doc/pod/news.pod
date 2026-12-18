@@ -746,6 +746,14 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+B<makedbz> no longer aborts on a malformed line of the text F<history>
+file, like a line without a field separator or a line too long to be read.
+It reports each malformed line with its line number, skips it, and builds
+the I<dbz> database from the other lines.  It also rejects hashes which are
+not made of hexadecimal digits, instead of storing a wrong key for them.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
