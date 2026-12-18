@@ -1,5 +1,7 @@
 /* Test suite for general channel handling. */
 
+#define LIBTEST_NEW_FORMAT 1
+
 #include "portable/system.h"
 
 #include <fcntl.h>
@@ -68,7 +70,7 @@ main(void)
     int fd;
     CHANNEL *cp;
 
-    test_init(36);
+    plan(36);
     initialize();
     message_handlers_notice(0);
 
@@ -83,10 +85,10 @@ main(void)
         sysdie("file descriptor %d too high (see rlimitnofile in inn.conf)",
                fd);
     cp = CHANcreate(fd, CTany, CSwriting, reader, writedone);
-    ok_int(1, fd, cp->fd);
-    ok_int(2, CTany, cp->Type);
-    ok_int(3, CSwriting, cp->State);
-    ok(4, !CHANsleeping(cp));
+    is_int(fd, cp->fd, "channel descriptor");
+    is_int(CTany, cp->Type, "channel type");
+    is_int(CSwriting, cp->State, "initial writer state");
+    ok(!CHANsleeping(cp), "writer starts awake");
     WCHANset(cp, "some output", strlen("some output"));
     WCHANadd(cp);
     CHANreadloop();
@@ -104,8 +106,8 @@ writedone(CHANNEL *cp)
     int fd;
     time_t now;
 
-    ok(5, true);
-    ok_int(6, cp->Out.left, 0);
+    ok(true, "writer callback ran");
+    is_int(0, cp->Out.left, "writer drained the output buffer");
     close(cp->fd);
     cp->fd = -1;
     fd = open("output", O_RDONLY | O_EXCL);
@@ -116,10 +118,10 @@ writedone(CHANNEL *cp)
                fd);
     newcp = CHANcreate(fd, CTany, CSgetbody, reader, NULL);
     RCHANadd(newcp);
-    ok(7, !CHANsleeping(newcp));
+    ok(!CHANsleeping(newcp), "new channel starts awake");
     now = time(NULL);
     SCHANadd(cp, now + 60, &Now, wakeup, xstrdup("some random text"));
-    ok(8, CHANsleeping(cp));
+    ok(CHANsleeping(cp), "original channel remains asleep");
 }
 
 static void
@@ -127,16 +129,17 @@ reader(CHANNEL *cp)
 {
     static char external_header[] = "generated";
 
-    ok(9, true);
-    ok_int(10, strlen("some output"), CHANreadtext(cp));
-    ok_int(11, strlen("some output"), cp->In.used);
+    ok(true, "input is ready to read");
+    is_int(strlen("some output"), CHANreadtext(cp),
+           "read the complete message");
+    is_int(strlen("some output"), cp->In.used, "record the input length");
     /* FIXME: As long as the In buffer does not use the normal meanings of
        .used and .left, we cannot use buffer_append.
        buffer_append(&cp->In, "", 1); */
     memcpy(cp->In.data + cp->In.used, "", 1);
     cp->In.used++;
     cp->In.left--;
-    ok_string(12, "some output", cp->In.data);
+    is_string("some output", cp->In.data, "preserve the input text");
 
     /* Force the input buffer to grow while parsed header pointers refer into
        it.  Their offsets must survive, while generated data stays external. */
@@ -149,14 +152,17 @@ reader(CHANNEL *cp)
     original_input = cp->In;
     cp->Data.HdrContent[HDR__ORGANIZATION].Value =
         original_input.data + original_input.used;
-    ok_int(13, 0, CHANreadtext(cp));
-    ok(14, cp->In.size > original_input.size
-               && cp->In.data != original_input.data);
-    ok(15, cp->Data.BytesHeader == cp->In.data + 2);
-    ok(16, cp->Data.HdrContent[HDR__SUBJECT].Value == cp->In.data + 5);
-    ok(17, cp->Data.HdrContent[HDR__KEYWORDS].Value == external_header);
-    ok(18, cp->Data.HdrContent[HDR__ORGANIZATION].Value
-               == original_input.data + original_input.used);
+    is_int(0, CHANreadtext(cp), "no further data available");
+    ok(cp->In.size > original_input.size && cp->In.data != original_input.data,
+       "move the input buffer when growing it");
+    ok(cp->Data.BytesHeader == cp->In.data + 2, "relocate the Bytes header");
+    ok(cp->Data.HdrContent[HDR__SUBJECT].Value == cp->In.data + 5,
+       "relocate the Subject header");
+    ok(cp->Data.HdrContent[HDR__KEYWORDS].Value == external_header,
+       "leave an external header alone");
+    ok(cp->Data.HdrContent[HDR__ORGANIZATION].Value
+           == original_input.data + original_input.used,
+       "leave a pointer just beyond the input alone");
     cp->Data.HdrContent[HDR__ORGANIZATION].Value = NULL;
     free(original_input.data);
     original_input.data = NULL;
@@ -192,13 +198,18 @@ test_compaction(void)
     if (write(fds[1], "!", 1) != 1)
         sysdie("cannot write to pipe");
     cp->Reader(cp);
-    ok(22, cp->Start == 0 && cp->Next == 5 && cp->In.used == 5);
-    ok(23, memcmp(cp->In.data, "body!", 5) == 0);
-    ok(24, cp->Data.CurHeader == 0 && cp->Data.Body == 0);
-    ok(25, cp->Data.HdrContent[HDR__SUBJECT].Value == cp->In.data);
-    ok(26, cp->Data.HdrContent[HDR__KEYWORDS].Value == generated);
-    ok(27, cp->Data.BytesHeader == end);
-    ok(28, cp->Data.HdrContent[HDR__ORGANIZATION].Value == end);
+    ok(cp->Start == 0 && cp->Next == 5 && cp->In.used == 5,
+       "adjust offsets after moving the body");
+    ok(memcmp(cp->In.data, "body!", 5) == 0, "preserve the remaining body");
+    ok(cp->Data.CurHeader == 0 && cp->Data.Body == 0,
+       "reset header and body positions");
+    ok(cp->Data.HdrContent[HDR__SUBJECT].Value == cp->In.data,
+       "move Subject with the input");
+    ok(cp->Data.HdrContent[HDR__KEYWORDS].Value == generated,
+       "preserve a generated header");
+    ok(cp->Data.BytesHeader == end, "preserve the Bytes pointer at the end");
+    ok(cp->Data.HdrContent[HDR__ORGANIZATION].Value == end,
+       "preserve an end pointer in the header table");
 
     close(fds[1]);
     cp->Reader(cp);
@@ -225,19 +236,24 @@ test_xbatch_size(void)
         sysdie("cannot create socket pair");
     cp = NCcreate(sockets[0], false, true);
     send_input(cp, sockets[1], "XBATCH 4\r\n");
-    ok(29, cp->State == CSgetcmd && cp->XBatchSize == 0);
+    ok(cp->State == CSgetcmd && cp->XBatchSize == 0,
+       "reject XBATCH when disabled");
     cp->Xbatch = true;
     send_input(cp, sockets[1], "XBATCH -1\r\n");
-    ok(30, cp->State == CSgetcmd && cp->XBatchSize == 0);
+    ok(cp->State == CSgetcmd && cp->XBatchSize == 0,
+       "reject a negative batch size");
     send_input(cp, sockets[1], "XBATCH 4\r\n");
-    ok(31, cp->State == CSgetxbatch && cp->XBatchSize == 4);
+    ok(cp->State == CSgetxbatch && cp->XBatchSize == 4,
+       "accept a four-byte batch");
     /* Complete the transfer without creating a spool file. */
     innconf->pathincoming = no_spool;
     send_input(cp, sockets[1], "test");
     innconf->pathincoming = incoming;
-    ok(32, cp->State == CSgetcmd && cp->XBatchSize == 0);
+    ok(cp->State == CSgetcmd && cp->XBatchSize == 0,
+       "reset the batch after a spool error");
     send_input(cp, sockets[1], "XBATCH 2\r\n");
-    ok(33, cp->State == CSgetxbatch && cp->XBatchSize == 2);
+    ok(cp->State == CSgetxbatch && cp->XBatchSize == 2,
+       "accept another batch after the error");
     CHANclose(cp, "xbatch");
     close(sockets[1]);
 }
@@ -245,10 +261,11 @@ test_xbatch_size(void)
 __attribute__((__noreturn__)) static void
 wakeup(CHANNEL *cp)
 {
-    ok(19, true);
-    ok_string(20, "some random text", cp->Argument);
+    ok(true, "the wakeup callback ran");
+    is_string("some random text", cp->Argument,
+              "preserve the wakeup argument");
     CHANclose(cp, CHANname(cp));
-    ok_int(21, CTfree, cp->Type);
+    is_int(CTfree, cp->Type, "release the channel");
     test_compaction();
     test_xbatch_size();
     test_close_nntp();
@@ -274,9 +291,10 @@ test_close_nntp(void)
                fd);
     cp = CHANcreate(fd, CTnntp, CSgetcmd, reader, NULL);
     buffer_set(&cp->Data.Headers, "Path: test\n", strlen("Path: test\n"));
-    ok(34, cp->Data.Headers.data != NULL);
+    ok(cp->Data.Headers.data != NULL, "allocate the header buffer");
     CHANclose(cp, "test nntp");
-    ok(35, cp->Data.Headers.data == NULL);
-    ok(36, cp->Data.Headers.size == 0 && cp->Data.Headers.used == 0
-               && cp->Data.Headers.left == 0);
+    ok(cp->Data.Headers.data == NULL, "release the header buffer");
+    ok(cp->Data.Headers.size == 0 && cp->Data.Headers.used == 0
+           && cp->Data.Headers.left == 0,
+       "clear the header buffer counters");
 }
