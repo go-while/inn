@@ -85,6 +85,8 @@ static const struct config config_table[] = {
     {K(nicekids),                   NUMBER(4)         },
     {K(ovmethod),                   STRING(NULL)      },
     {K(pathhost),                   STRING(NULL)      },
+    {K(peerrcvbufsize),             UNUMBER(0)        },
+    {K(peersndbufsize),             UNUMBER(0)        },
     {K(rlimitnofile),               NUMBER(-1)        },
     {K(server),                     STRING(NULL)      },
     {K(sourceaddress),              STRING(NULL)      },
@@ -498,6 +500,18 @@ innconf_validate(struct config_group *group)
         innconf->datamovethreshold = 1024 * 1024;
     }
 
+    /* The socket buffer sizes are given to setsockopt() as an int. */
+    if (innconf->peerrcvbufsize > INT_MAX) {
+        config_error_param(group, "peerrcvbufsize",
+                           "maximum value for peerrcvbufsize is %d", INT_MAX);
+        innconf->peerrcvbufsize = INT_MAX;
+    }
+    if (innconf->peersndbufsize > INT_MAX) {
+        config_error_param(group, "peersndbufsize",
+                           "maximum value for peersndbufsize is %d", INT_MAX);
+        innconf->peersndbufsize = INT_MAX;
+    }
+
     /* hissqlitepagesize must be a power of two between 512 and 65536, as
        required by SQLite's pragma page_size. */
     if (innconf->hissqlitepagesize < 512 || innconf->hissqlitepagesize > 65536
@@ -643,8 +657,10 @@ innconf_read(const char *path)
         return false;
 
     innconf = innconf_parse(group);
-    if (!innconf_validate(group))
+    if (!innconf_validate(group)) {
+        config_free(group);
         return false;
+    }
     config_free(group);
     innconf_set_defaults();
 
@@ -688,8 +704,10 @@ innconf_check(const char *path)
         return false;
 
     innconf = innconf_parse(group);
-    if (!innconf_validate(group))
+    if (!innconf_validate(group)) {
+        config_free(group);
         return false;
+    }
 
     /* Now, do the work that innconf_read doesn't do.  Get a list of
        parameters defined in innconf and then walk our list of valid
@@ -706,6 +724,7 @@ innconf_check(const char *path)
             okay = false;
         }
     }
+    vector_free(params);
 
     /* Check and warn about a few other parameters. */
     if (innconf->peertimeout < 3 * 60)
