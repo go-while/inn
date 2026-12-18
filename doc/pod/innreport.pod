@@ -30,6 +30,41 @@ F<unwanted.log> log file.  If that update should not be done, as it should
 occur only once a day while parsing daily logs, the B<-notdaily> flag should
 be given to B<innreport>.
 
+For B<nnrpd>, besides readership, timeout and error statistics, reports
+include TLS sessions by protocol and cipher with their ratio to connections,
+TLS negotiation failures on TLS ports, authentication failures by client,
+activity by hour of day, group walkers, connections by address family, and
+the share of overview records found when I<nnrpdoverstats> is set in
+F<inn.conf> or F<readers.conf>.
+
+The TLS ratio is the number of TLS negotiations logged during the report
+period divided by the number of connections logged during it, so a session
+that started before the period can make it exceed 100%.  A dash appears
+when no connections were logged during the period.
+
+The authentication failure table counts C<bad_auth> log records by client.
+A single connection can contribute more than one record.
+
+In the activity by hour, a connection counts in the hour it starts, and the
+articles read during it count in the hour the session ends.
+
+The readership and domain tables include final article counts from sessions
+whose connections started before the report period.  A client or domain can
+therefore show articles read with a reported connection count of zero.
+
+Group walkers are clients with group lines for at least 1000 distinct
+newsgroups logged during the report period by default.  To change the
+threshold, set I<nnrpd_walker_groups> in F<innreport.conf>.  B<nnrpd>
+logs a group line when the client leaves the newsgroup, so it can come
+later than the selection.
+
+The overview table uses the counts of records found and skipped that
+B<nnrpd> logs for C<OVER> and C<XOVER> commands, shown in its I<Records> and
+I<Missing> columns.  It calculates the percentage found by dividing records
+found by the sum of records found and skipped.
+Skipped records include empty records and, when I<nnrpdcheckart> is true,
+records for articles no longer in storage.
+
 If you want B<innreport> to generate graphs in its HTML reports, you need
 the Perl graphic library F<GD.pm>.
 
@@ -157,6 +192,44 @@ Sets the web path for pictures in HTML pages if HTML reports are enabled,
 and graphs are wanted.  The default is C<pics>.  It can be a relative path
 or an absolute path.  If an absolute path is used, you have to set B<-path>
 appropriately; otherwise it will not be computed right.
+
+=back
+
+=head1 BUGS
+
+B<innreport> interprets the date of a log line as a wall-clock time in the
+local time zone, using the daylight-saving rules of that time zone (through
+the Perl function C<Time::Local::timelocal()>).  It initially assumes the
+current year and adjusts earlier dates when it detects a New Year rollover.
+
+=over 4
+
+=item *
+
+The UTC offset of an ISO 8601 timestamp is not used.  A timestamp with a
+non-zero offset, like C<2023-07-23T04:15:01+02:00>, is read as a local
+time exactly as it is written, whatever the offset is.
+
+=item *
+
+For an offset of C<+0000>, B<innreport> instead parses the timestamp as
+if it had the local UTC offset in effect when the report starts.  For
+example, with a startup offset of C<+0200>, a line at 12:00 UTC is
+reported at 10:00 even though local time is 14:00.  The same offset is
+used throughout the report, including across daylight-saving changes.
+
+=item *
+
+A wall-clock time in the period which is repeated when daylight saving
+ends (usually one hour) is ambiguous.  Both occurrences of that period are
+counted in the same hours of the report, and the elapsed time that
+B<innreport> computes between the first and the last log line can be off
+by up to the length of the repeated period.
+
+=item *
+
+A line dated February 29 is not recognized when B<innreport> runs in a year
+that is not a leap year.
 
 =back
 
