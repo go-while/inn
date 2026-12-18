@@ -214,6 +214,10 @@ EXPreadfile(FILE *F)
             warn("too many fields on line %d", i);
             return false;
         }
+        if (j == 0) {
+            warn("invalid format on line %d", i);
+            return false;
+        }
 
         /* Expired-article remember line? */
         if (strcmp(fields[0], "/remember/") == 0) {
@@ -1039,7 +1043,8 @@ main(int ac, char *av[])
         fclose(EXPfopen(false, buff, "w", true, Server, false));
     }
 
-    CleanupAndExit(Server, !Bad, Bad ? 1 : 0);
+    /* An in-place expiration does not pause the server. */
+    CleanupAndExit(Server, !Bad && !inplace, Bad ? 1 : 0);
     /* NOTREACHED */
     abort();
 }
