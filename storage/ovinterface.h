@@ -13,16 +13,22 @@
 #include <stdio.h>
 
 #include "config.h"
-#include "inn/history.h"
 #include "inn/ov.h"
 #include "inn/storage.h"
 
 struct buffer;
 struct vector;
 
+/* Per-call options for checking whether an article still exists. */
+struct overview_lookup {
+    bool statall;
+    void *cookie;
+    bool (*has_token)(void *cookie, const char *message_id);
+};
+
 typedef struct overview_method {
     const char *name;
-    bool (*open)(int mode);
+    bool (*open)(int mode, int fdlimit);
     bool (*groupstats)(const char *group, int *lo, int *hi, int *count,
                        int *flag);
     bool (*groupadd)(const char *group, ARTNUM lo, ARTNUM hi, char *flag);
@@ -35,19 +41,29 @@ typedef struct overview_method {
                    TOKEN *token, time_t *arrived);
     void (*closesearch)(void *handle);
     bool (*getartinfo)(const char *group, ARTNUM artnum, TOKEN *token);
-    bool (*expiregroup)(const char *group, int *lo, struct history *h);
+    bool (*expiregroup)(const char *group, int *lo,
+                        const struct overview_lookup *lookup);
     bool (*ctl)(OVCTLTYPE type, void *val);
     void (*close)(void);
+    /* Optional descriptor reservation, queried before opening the method. */
+    unsigned long (*fdreserve)(int fdlimit);
 } OV_METHOD;
+
+/* Like OVopen, with an optional descriptor limit for sizing caches.
+   Zero means to use the process limit alone. */
+bool OVopen_with_fdlimit(int mode, int fdlimit);
+
+/* Return the descriptors that the configured overview cache needs in
+   addition to the usual innd channel allowance. */
+unsigned long OVfdreserve(int fdlimit);
 
 bool OVgroupbasedexpire(TOKEN token, const char *group, const char *data,
                         int len, time_t arrived, time_t expires);
-struct bloom_filter;
-bool OVhisthasmsgid(struct history *, const char *data);
+bool OVarticleexists(const struct overview_lookup *, TOKEN token,
+                     const char *data, int len);
 void OVEXPremove(TOKEN token, bool deletedgroups, char **xref, int ngroups);
 void OVEXPcleanup(void);
 
-extern struct bloom_filter *OVtokencache;
 extern time_t OVnow;
 extern FILE *EXPunlinkfile;
 

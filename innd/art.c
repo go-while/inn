@@ -81,25 +81,6 @@ static void ARTparsebody(CHANNEL *cp);
 
 
 /*
-**  Trim '\r' from buffer.
-*/
-static void
-buffer_trimcr(struct buffer *bp)
-{
-    char *p, *q;
-    int trimmed = 0;
-
-    for (p = q = bp->data; p < bp->data + bp->left; p++) {
-        if (*p == '\r' && p + 1 < bp->data + bp->left && p[1] == '\n') {
-            trimmed++;
-            continue;
-        }
-        *q++ = *p;
-    }
-    bp->left -= trimmed;
-}
-
-/*
 **  Mark that the site gets this article.
 */
 static void
@@ -285,6 +266,23 @@ ARTclose(void)
     ARTfreetree(ARTheadertree);
 }
 
+/* Copy a field to the news log, masking control characters. */
+static void
+ARTlogfield(char *dest, size_t size, const char *source, size_t length)
+{
+    size_t i;
+
+    if (length >= size)
+        length = size - 1;
+    for (i = 0; i < length; i++) {
+        unsigned char c = source[i];
+
+        dest[i] = (c < ' ' || c == 0x7f) ? '?' : c;
+    }
+    dest[length] = '\0';
+}
+
+
 /*
 **  Start a log message about an article.
 */
@@ -292,6 +290,9 @@ static void
 ARTlog(const ARTDATA *data, char code, const char *text)
 {
     const HDRCONTENT *hc = data->HdrContent;
+    const HDRCONTENT *mid = &hc[HDR__MESSAGE_ID];
+    char messageid[MED_BUFFER];
+    char reason[MED_BUFFER];
     int i;
     bool Done;
     time_t t;
@@ -301,20 +302,24 @@ ARTlog(const ARTDATA *data, char code, const char *text)
      * but who really wants to log at the Microsec level? */
     Done = code == ART_ACCEPT || code == ART_JUNK;
     t = Now.tv_sec;
-    if (text)
+    if (mid->Value == NULL || mid->Length <= 0) {
+        strlcpy(messageid, "(null)", sizeof(messageid));
+    } else {
+        ARTlogfield(messageid, sizeof(messageid), mid->Value,
+                    (size_t) mid->Length);
+    }
+    if (text) {
+        ARTlogfield(reason, sizeof(reason), text, strlen(text));
         i = fprintf(Log, "%.15s.%03d %c %s %s %s%s", ctime(&t) + 4,
                     (int) (Now.tv_usec / 1000), code,
                     data->Feedsite != NULL ? data->Feedsite : "(null)",
-                    HDR_FOUND(HDR__MESSAGE_ID) ? HDR(HDR__MESSAGE_ID)
-                                               : "(null)",
-                    text, Done ? "" : "\n");
-    else
+                    messageid, reason, Done ? "" : "\n");
+    } else {
         i = fprintf(Log, "%.15s.%03d %c %s %s%s", ctime(&t) + 4,
                     (int) (Now.tv_usec / 1000), code,
                     data->Feedsite != NULL ? data->Feedsite : "(null)",
-                    HDR_FOUND(HDR__MESSAGE_ID) ? HDR(HDR__MESSAGE_ID)
-                                               : "(null)",
-                    Done ? "" : "\n");
+                    messageid, Done ? "" : "\n");
+    }
     if (i == EOF || (Done && !BufferedLogs && fflush(Log)) || ferror(Log)) {
         i = errno;
         syslog(L_ERROR, "%s cant write log_start %m", LogName);
@@ -371,18 +376,12 @@ ARTparsepath(const char *p, int size, LISTBUFFER *list)
 **  including all the interesting article information.
 */
 void
-ARTlogreject(CHANNEL *cp, const char *text)
+ARTpreparelogreject(CHANNEL *cp)
 {
     ARTDATA *data = &cp->Data;
     HDRCONTENT *hc = data->HdrContent;
     int hopcount;
     char **hops;
-
-    /* We may not yet have received the message-ID of the rejected article. */
-    if (HDR_FOUND(HDR__MESSAGE_ID)) {
-        HDR_LASTCHAR_SAVE(HDR__MESSAGE_ID);
-        HDR_PARSE_START(HDR__MESSAGE_ID);
-    }
 
     /* Set up the header fields that we want to use.  We only need to parse the
        path on rejections if logipaddr is false or we can't find a good host.
@@ -416,11 +415,54 @@ ARTlogreject(CHANNEL *cp, const char *text)
     }
 
     data->FeedsiteLength = strlen(data->Feedsite);
+}
+
+
+void
+ARTlogreject(CHANNEL *cp, const char *text)
+{
+    ARTDATA *data = &cp->Data;
+    HDRCONTENT *hc = data->HdrContent;
+
+    /* We may not yet have received the message-ID of the rejected article. */
+    if (HDR_FOUND(HDR__MESSAGE_ID)) {
+        HDR_LASTCHAR_SAVE(HDR__MESSAGE_ID);
+        HDR_PARSE_START(HDR__MESSAGE_ID);
+    }
+
+    ARTpreparelogreject(cp);
 
     ARTlog(data, ART_REJECT, text != NULL ? text : cp->Error);
 
     if (HDR_FOUND(HDR__MESSAGE_ID))
         HDR_PARSE_END(HDR__MESSAGE_ID);
+}
+
+
+/* Log a rejection after the input buffer holding its header has been
+ * discarded.  ARTpreparelogreject() must have been called while the header
+ * was still available. */
+void
+ARTlogrejectsaved(CHANNEL *cp, const char *messageid, const char *feedsite,
+                  const char *text)
+{
+    ARTDATA *data = &cp->Data;
+    HDRCONTENT *hc = data->HdrContent;
+    HDRCONTENT saved = hc[HDR__MESSAGE_ID];
+
+    data->Feedsite = feedsite;
+    data->FeedsiteLength = feedsite != NULL ? strlen(feedsite) : 0;
+    if (messageid != NULL) {
+        hc[HDR__MESSAGE_ID].Value = (char *) messageid;
+        hc[HDR__MESSAGE_ID].Length = strlen(messageid);
+    } else {
+        hc[HDR__MESSAGE_ID].Value = NULL;
+        hc[HDR__MESSAGE_ID].Length = 0;
+    }
+    ARTlog(data, ART_REJECT, text != NULL ? text : cp->Error);
+    hc[HDR__MESSAGE_ID] = saved;
+    data->Feedsite = NULL;
+    data->FeedsiteLength = 0;
 }
 
 /*
@@ -613,8 +655,6 @@ ARTstore(CHANNEL *cp, bool filtered)
         else
             buffer_append(headers, iov[i].iov_base, iov[i].iov_len);
     }
-    buffer_trimcr(headers);
-
     return result;
 }
 
@@ -751,6 +791,11 @@ ARTprepare(CHANNEL *cp)
     data->BytesHeader = NULL;
     data->Feedsite = "?";
     data->FeedsiteLength = strlen(data->Feedsite);
+    cp->LargeArtSize = 0;
+    free(cp->LargeArtMessageID);
+    cp->LargeArtMessageID = NULL;
+    free(cp->LargeArtFeedsite);
+    cp->LargeArtFeedsite = NULL;
     *cp->Error = '\0';
 }
 
@@ -790,8 +835,14 @@ ARTchecksize(CHANNEL *cp)
     if (innconf->maxartsize != 0 && size > innconf->maxartsize) {
         if (cp->State == CSgotarticle || cp->State == CSgotlargearticle)
             cp->State = CSgotlargearticle;
-        else
+        else {
+            if (cp->State != CSeatarticle)
+                ARTerror(
+                    cp,
+                    "Article of %lu bytes exceeds local limit of %lu bytes",
+                    (unsigned long) size, innconf->maxartsize);
             cp->State = CSeatarticle;
+        }
     }
     if (cp->State == CSgotlargearticle) {
         notice("%s internal rejecting huge article (%lu > %lu)", CHANname(cp),
@@ -799,8 +850,9 @@ ARTchecksize(CHANNEL *cp)
         ARTerror(cp, "Article of %lu bytes exceeds local limit of %lu bytes",
                  (unsigned long) size, innconf->maxartsize);
 
-        /* Write a local cancel entry so nobody else gives it to us. */
-        if (HDR_FOUND(HDR__MESSAGE_ID)) {
+        /* Write a local cancel entry so nobody else gives it to us.  History
+         * is closed while the server is paused or throttled. */
+        if (Mode == OMrunning && HDR_FOUND(HDR__MESSAGE_ID)) {
             HDR_LASTCHAR_SAVE(HDR__MESSAGE_ID);
             HDR_PARSE_START(HDR__MESSAGE_ID);
             msgid = HDR(HDR__MESSAGE_ID);
@@ -891,6 +943,9 @@ ARTparseheader(CHANNEL *cp)
                 ARTparsebody(cp);
                 return;
             }
+            /* The loop increment would otherwise skip validation of the
+               first byte of this header line. */
+            i--;
         } else {
             data->CRwithoutLF++;
         }
@@ -1130,7 +1185,9 @@ ARTreject(Reject_type code, CHANNEL *cp)
     /* Remember why the article was rejected (for the status file) */
 
     cp->Rejected++;
-    cp->RejectSize += (unsigned long long) (cp->Next - cp->Start);
+    cp->RejectSize +=
+        cp->LargeArtSize + (unsigned long long) (cp->Next - cp->Start);
+    cp->LargeArtSize = 0;
 
     /* Streaming is used.  Increase the reject counter for TAKETHIS. */
     if (cp->Sendid.size > 3) {
@@ -1452,11 +1509,11 @@ ARTpoisongroup(char *name)
 **  Return false if a new article number could not be assigned (i.e. when
 **  it exceeds the maximum article number allowed in NNTP), and true otherwise.
 */
-static bool
+bool
 ARTassignnumbers(ARTDATA *data)
 {
-    char *p, *q;
-    int i, len, linelen, buflen;
+    char *p;
+    int i, len, linelen, buflen, replicoffset;
     NEWSGROUP *ngp;
 
     if (data->XrefBufLength == 0) {
@@ -1465,7 +1522,9 @@ ARTassignnumbers(ARTDATA *data)
         strncpy(data->Xref, Path.data, Path.used - 1);
     }
     len = Path.used - 1;
-    p = q = data->Xref + len;
+    /* Keep an offset because xrealloc() below may move the Xref buffer. */
+    replicoffset = len + 1;
+    p = data->Xref + len;
     for (linelen = i = 0; (ngp = GroupPointers[i]) != NULL; i++) {
         /* If already went to this group (i.e., multiple groups are aliased
          * into it), then skip it. */
@@ -1517,8 +1576,8 @@ ARTassignnumbers(ARTDATA *data)
     p[1] = '\n';
     /* data->XrefLength includes trailing "\r\n". */
     data->XrefLength = len + 2;
-    data->Replic = q + 1;
-    data->ReplicLength = len - (q + 1 - data->Xref);
+    data->Replic = data->Xref + replicoffset;
+    data->ReplicLength = len - replicoffset;
 
     return true;
 }
@@ -2606,7 +2665,7 @@ ARTpost(CHANNEL *cp)
     if (token.type == TOKEN_EMPTY) {
         syslog(L_ERROR, "%s cant store article: %s", LogName, SMerrorstr);
         snprintf(cp->Error, sizeof(cp->Error), "%d Can't store article",
-                 ihave ? NNTP_FAIL_IHAVE_DEFER : NNTP_FAIL_ACTION);
+                 ihave ? NNTP_FAIL_IHAVE_DEFER : NNTP_FAIL_TERMINATING);
         /* Do not remember the message-ID of the article because we want
          * it to be received again later. */
         ARTlog(data, ART_REJECT, cp->Error);
@@ -2650,8 +2709,8 @@ ARTpost(CHANNEL *cp)
         syslog(L_ERROR, "%s cant write history %s %m", LogName,
                HDR(HDR__MESSAGE_ID));
         snprintf(cp->Error, sizeof(cp->Error), "%d Can't write history, %s",
-                 ihave ? NNTP_FAIL_IHAVE_DEFER : NNTP_FAIL_ACTION,
-                 strerror(errno));
+                 ihave ? NNTP_FAIL_IHAVE_DEFER : NNTP_FAIL_TERMINATING,
+                 strerror(i));
         ARTlog(data, ART_REJECT, cp->Error);
         ARTreject(REJECT_OTHER, cp);
         return false;
