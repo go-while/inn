@@ -752,9 +752,12 @@ fail:
 
 
 /*
-**  Finish the process of packing a group by replacing the new index with the
-**  old index.  Also reopen the index file and update indexinode to keep our
+**  Finish the process of packing a group by replacing the old index with the
+**  new index.  Also reopen the index file and update indexinode to keep our
 **  caller from having to close and reopen the index file themselves.
+**  Returns false on failure.  If the rename fails, the old index is still in
+**  place and open.  If only the reopen fails, the new index is in place,
+**  indexfd is -1, and the old index is no longer mapped.
 */
 bool
 tdx_data_pack_finish(struct group_data *data)
@@ -774,8 +777,10 @@ tdx_data_pack_finish(struct group_data *data)
     } else {
         free(newidx);
         free(idx);
-        if (!file_open_index(data, NULL))
+        if (!file_open_index(data, NULL)) {
+            unmap_index(data);
             return false;
+        }
         return true;
     }
 }

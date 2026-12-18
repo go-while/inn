@@ -48,6 +48,13 @@ data_cache_open(struct tradindexed *global, const char *group,
     if (global->cache == NULL)
         return tdx_data_open(global->index, group, entry);
     data = tdx_cache_lookup(global->cache, entry->hash);
+
+    /* A failed reopen after a repack leaves the cached data without an
+       index file.  Drop it so that the group is opened again. */
+    if (data != NULL && data->indexfd < 0) {
+        tdx_cache_delete(global->cache, entry->hash);
+        data = NULL;
+    }
     if (data == NULL) {
         data = tdx_data_open(global->index, group, entry);
         if (data == NULL)

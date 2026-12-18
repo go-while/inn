@@ -958,7 +958,7 @@ tdx_data_add(struct group_index *index, struct group_entry *entry,
 
     /* Make sure we have the most current data files and that we have the
        right base article number. */
-    if (entry->indexinode != data->indexinode) {
+    if (entry->indexinode != data->indexinode || data->indexfd < 0) {
         if (!tdx_data_open_files(data))
             goto fail;
         if (entry->indexinode != data->indexinode)
@@ -978,9 +978,12 @@ tdx_data_add(struct group_index *index, struct group_entry *entry,
         entry->base = data->base;
         inn_msync_page(entry, sizeof(*entry), MS_ASYNC);
         if (!tdx_data_pack_finish(data)) {
-            entry->base = old_base;
-            entry->indexinode = old_inode;
-            inn_msync_page(entry, sizeof(*entry), MS_ASYNC);
+            /* Keep the new values if the new index is already in place. */
+            if (data->indexfd >= 0) {
+                entry->base = old_base;
+                entry->indexinode = old_inode;
+                inn_msync_page(entry, sizeof(*entry), MS_ASYNC);
+            }
             goto fail;
         }
     }

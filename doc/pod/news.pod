@@ -273,6 +273,14 @@ logged through syslog.  With its default settings, B<rsyslog> wrote a
 literal C<#012> at the end of these lines.  The scripts use the new
 INN::Utils::Syslog Perl module for that.
 
+=item *
+
+When B<tradindexed> repacks a group to store an article below its first
+indexed article number, and the new index file is moved into place but
+cannot be reopened, the group entry now keeps the new base article
+number.  Previously, it restored the old one, so readers could get the
+wrong overview data for articles in that group.
+
 =back
 
 =head1 Upgrading to 2.7.5
