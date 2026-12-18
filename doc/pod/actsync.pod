@@ -408,8 +408,16 @@ Output in active(5) format.
 
 =item a1
 
-Output in active(5) format and output non-error ignored groups from the
-local host.
+Output in active(5) format.  Restore an ignored local entry without
+errors only if the merged list lacks that name.  A selected remote
+entry with no participating local match counts as new and starts with
+high and low article numbers of 0 and 1 unless C<k> or C<K> is used.
+
+When B<-l> includes the local host, B<actsync> checks restored aliases
+against the merged list before writing it.  A missing target or a loop
+stops output with a nonzero status.  The same applies to chains starting
+at a restored alias that exceed 16 links.
+These restoration rules also apply to C<a1k> and C<a1K>.
 
 =item ak
 

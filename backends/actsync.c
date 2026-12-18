@@ -1776,6 +1776,88 @@ active_cmp(const void *arg_a, const void *arg_b)
     /*NOTREACHED*/
 }
 
+/* Compare an alias target with a selected output row. */
+static int
+output_name_cmp(const void *key, const void *entry)
+{
+    const struct grp *const *row = entry;
+
+    return strcmp(key, (*row)->name);
+}
+
+/* Both inputs may be valid even when restoring an ignored local alias
+   closes a cycle through a remote alias.  Check the selected types while
+   the rows are still in name order and before printing any output. */
+static void
+check_restored_aliases(struct grp *grp, int grplen)
+{
+    const struct grp **rows, **target, *row;
+    int count = 0;
+    int i, depth;
+
+    rows = xcalloc(grplen, sizeof(*rows));
+    for (i = 0; i < grplen; i++) {
+        if (grp[i].output && !grp[i].remove)
+            rows[count++] = &grp[i];
+    }
+    for (i = 0; i < count; i++) {
+        row = rows[i];
+        if (row->hostid != HOSTID1
+            || !(row->ignore & (CHECK_IGNORE | CHECK_TYPE)))
+            continue;
+        for (depth = 0; row->outtype[0] == NF_FLAG_ALIAS; depth++) {
+            if (depth == EQ_LOOP)
+                die("loop or long alias chain restoring %s", rows[i]->name);
+            target = bsearch(row->outtype + 1, rows, count, sizeof(*rows),
+                             output_name_cmp);
+            if (target == NULL)
+                die("missing alias target %s restoring %s", row->outtype + 1,
+                    rows[i]->name);
+            row = *target;
+        }
+    }
+    free(rows);
+}
+
+/* Restore at most one ignored local entry per missing name.  Entries
+   already selected by the merge keep their types and article numbers. */
+static void
+restore_groups(struct grp *grp, int grplen)
+{
+    int first, next;
+    int restored = 0;
+
+    for (first = 0; first < grplen; first = next) {
+        struct grp *local = NULL;
+        bool selected = false;
+
+        for (next = first;
+             next < grplen && strcmp(grp[first].name, grp[next].name) == 0;
+             next++) {
+            struct grp *row = &grp[next];
+
+            if (row->output && !row->remove)
+                selected = true;
+            if (local == NULL && row->hostid == HOSTID1
+                && (row->ignore & (CHECK_IGNORE | CHECK_TYPE))
+                && !(row->ignore & ~(CHECK_IGNORE | CHECK_TYPE)))
+                local = row;
+        }
+        if (selected || local == NULL)
+            continue;
+        local->output = 1;
+        local->remove = 0;
+        local->outhi = local->hi;
+        local->outlow = local->low;
+        local->outtype = local->type;
+        restored++;
+    }
+    if (restored > 0 && l_host1_flag != NOHOST)
+        check_restored_aliases(grp, grplen);
+    if (D_BUG)
+        warn("STATUS: restored %d host1 groups", restored);
+}
+
 /*
  * output_grps - output the result of the merge
  *
@@ -1796,7 +1878,6 @@ output_grps(struct grp *grp, int grplen)
     int rm_cycle;      /* 1 => removals only, 0 => adds & changes only */
     int sleep_msg;     /* 1 => -o x sleep message was given */
     int top_ignore;    /* number of groups ignored because of no top level */
-    int restore;       /* host1 groups restored due to -o a1 */
     double host1_same; /* % of host1 that is the same */
     struct hash *existing_hier; /* hash of existing hierarchies for -T */
     char *p, *q;
@@ -1805,31 +1886,6 @@ output_grps(struct grp *grp, int grplen)
     /* firewall */
     if (grp == NULL)
         die("internal error #9: grp is NULL");
-
-    /*
-     * If -a1 was given, mark for output any host1 newsgroup that was
-     * simply ignored due to the -i ign_file.
-     */
-    if (host1_ign_print) {
-        restore = 0;
-        for (i = 0; i < grplen; ++i) {
-            if (grp[i].hostid == HOSTID1
-                && (grp[i].ignore == CHECK_IGNORE
-                    || grp[i].ignore == CHECK_TYPE
-                    || grp[i].ignore == (CHECK_IGNORE | CHECK_TYPE))) {
-                /* force group to output and not be ignored */
-                grp[i].ignore = 0;
-                grp[i].output = 1;
-                grp[i].remove = 0;
-                grp[i].outhi = grp[i].hi;
-                grp[i].outlow = grp[i].low;
-                grp[i].outtype = grp[i].type;
-                ++restore;
-            }
-        }
-        if (D_BUG)
-            warn("STATUS: restored %d host1 groups", restore);
-    }
 
     /*
      * If -T, ignore new top level groups from host2
@@ -1866,6 +1922,9 @@ output_grps(struct grp *grp, int grplen)
             warn("STATUS: ignored %d new newsgroups due to new hierarchy",
                  top_ignore);
     }
+
+    if (o_flag == OUTPUT_ACTIVE && host1_ign_print)
+        restore_groups(grp, grplen);
 
     /* sort by active file order if active style output (-a) */
     if (o_flag == OUTPUT_ACTIVE) {

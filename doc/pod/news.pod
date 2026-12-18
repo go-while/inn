@@ -273,6 +273,13 @@ logged through syslog.  With its default settings, B<rsyslog> wrote a
 literal C<#012> at the end of these lines.  The scripts use the new
 INN::Utils::Syslog Perl module for that.
 
+=item *
+
+With B<-o a1>, B<actsync> now uses the remote entry when the local
+entry is ignored and the remote entry of the same name is eligible.
+The high and low article numbers are then 0 and 1, respectively.
+B<-o a1k> and B<-o a1K> use the remote article numbers in this case.
+
 =back
 
 =head1 Upgrading to 2.7.5
