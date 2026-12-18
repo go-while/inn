@@ -51,7 +51,13 @@ Restart INN to take the change into account (after having rebuilt your
 existing overview with B<makehistory>, if needed).
 
 These additional parameters are read from the F<ovsqlite.conf>
-configuration file:
+configuration file.  B<ovsqlite-server> only reads it when it starts, and
+B<nnrpd> reads I<walmode>, I<mmapsize> and I<readercachesize> each time it
+is spawned for a new connection.  F<ovsqlite.conf> cannot be reloaded with
+C<ctlinnd reload>, and C<ctlinnd xexec innd> does not restart
+B<ovsqlite-server>; to make a change take effect, shut down INN with
+C<rc.news stop> and start it again with B<rc.news>.  The following
+parameters can be set:
 
 =over 4
 
@@ -101,6 +107,21 @@ B<Note:> WAL mode requires shared-memory support and does not work on network
 filesystems such as NFS when B<innd> and B<nnrpd> are not exclusively run on
 one mount consumer.  Disable this parameter if I<pathoverview> is shared on a
 network filesystem between two different hosts.
+
+Before switching a database not yet in WAL mode, B<ovsqlite-server> checks
+that WAL mode works with a scratch database beside it, named
+F<ovsqlite.db-probe-I<pid>>, or the hidden F<.pI<hex>> with the process ID in
+hexadecimal where that name would be too long for SQLite or the filesystem.
+It removes the scratch database afterwards; a check that is killed before it
+finishes can leave it behind.  Where WAL mode cannot be used, for instance on
+a network filesystem whose client cannot map SQLite's shared-memory file, or
+the check itself fails, as on a full disk, B<ovsqlite-server> logs a warning
+and uses PERSIST mode as if this parameter were false, until it is started
+again.  This check does not detect a I<pathoverview> shared between hosts,
+and it cannot repair a database already left in WAL mode on such a
+filesystem.  Symbolic links to the database file are not supported; set
+I<pathoverview> to keep it on another filesystem.  A I<pathoverview> that is
+itself a symbolic link to a directory, or lies below one, is fine.
 
 The default value is true.
 
