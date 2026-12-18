@@ -75,6 +75,15 @@ L</Upgrading from 2.6 to 2.7> as well.
 
 =item *
 
+B<scanlogs> no longer leaves B<innd> paused when it cannot flush the log files
+or when it is interrupted by a signal during the rotation of the logs.  The
+server is resumed in these cases too, with a reason specific to the run so
+that a pause made by someone else is not released, and the lock is released
+as before.  When the server cannot be resumed, B<scanlogs> reports it and
+exits with a non-zero status.
+
+=item *
+
 The B<-o> flag of B<innfeed>, which limits the amount of article data
 kept in memory, now works.  Previously, B<innfeed> always stopped at
 startup with an assertion failure when it was given.  Its value must
