@@ -207,8 +207,13 @@ Message-IDs, especially in binary newsgroups.  With I<laxmid> set, some of
 your remote peers may reject articles you feed them because they enforce more
 rules on the syntax of Message-IDs.
 
-Note that even with I<laxmid> set, B<nnrpd> will still ensure that Message-IDs
-contain at least an C<@> though.
+For posted articles, B<nnrpd> requires an C<@> in the Message-ID
+even with I<laxmid> set.
+
+With I<no-laxmid>, once the reader is authorized to use ARTICLE,
+the command rejects a Message-ID requiring I<laxmid> as a syntax
+error before looking up the article.  Readers with access to the
+newsgroup can still request the article by number.
 
 =back
 
