@@ -117,6 +117,9 @@ for F in ${LOGS}; do
     test ! -f ${F} && touch ${F}
 done
 
+##  Exit status: 1 when the server could not be resumed.
+RESUMESTATUS=0
+
 ##  Rotate the logs?
 if ${ROTATE}; then
     ##  Lock out others.
@@ -124,23 +127,58 @@ if ${ROTATE}; then
         echo "$0: Locked by $(cat ${LOCK})"
         exit 1
     }
-    trap "rm -f ${LOCK}; exit 0" 1 2 3 15
+    trap 'rm -f "${LOCK}"' 0
+
+    ##  Resume the server if this run paused it.  It is called when the
+    ##  rotation is done, and also on errors and when a signal is received,
+    ##  so that the server is not left paused by scanlogs.  PAUSED is "maybe"
+    ##  from the moment the pause is requested (a signal can arrive before
+    ##  innd's reply), "true" once it is acknowledged, and "false" again only
+    ##  when the server is known not to be paused by this run any more.  The
+    ##  reason is specific to this run:  its "go" cannot release a pause made
+    ##  by someone else.
+    PAUSED=false
+    PAUSEREASON="Flushing log and syslog files $$"
+    resumeserver() {
+        test "${PAUSED}" = false && return 0
+        GOOUTPUT=$(ctlinnd -s go "${PAUSEREASON}" 2>&1) && {
+            PAUSED=false
+            return 0
+        }
+        ##  The reply to go, or to the pause, may have been lost:  look at
+        ##  what the server does.  A failed query proves nothing.
+        if SERVERMODE=$(ctlinnd mode 2>&1); then
+            SERVERMODE=$(echo "${SERVERMODE}" | ${SED} 1q)
+            if [ "${SERVERMODE}" != "Server paused ${PAUSEREASON}" ]; then
+                ##  Running (go did work, or the pause was refused), or
+                ##  paused by someone else.
+                PAUSED=false
+                return 0
+            fi
+        fi
+        echo "${GOOUTPUT}" 1>&2
+        echo "$0: cannot resume innd, run: ctlinnd go \"${PAUSEREASON}\"" 1>&2
+        return 1
+    }
+    trap 'resumeserver; exit $?' 1 2 3 15
 
     HERE=$(pwd)
-    cd ${MOST_LOGS}
+    cd "${MOST_LOGS}" || exit 1
     test ! -d ${OLD} && mkdir ${OLD}
 
     ctlinnd -s logmode
-    PAUSED=false
-    ctlinnd -s pause "Flushing log and syslog files" 2>&1 && PAUSED=true
+    PAUSED=maybe
+    if ctlinnd -s pause "${PAUSEREASON}" 2>&1; then
+        PAUSED=true
+    fi
 
     ##  First, flush log files to be sure everything has been recorded
     ##  before rotating them.
     OUTPUT=$(ctlinnd flushlogs 2>&1)
-    if [ "$OUTPUT" != "Ok" -a "$OUTPUT" != "In debug mode" ]; then
+    if [ "$OUTPUT" != "Ok" ] && [ "$OUTPUT" != "In debug mode" ]; then
         echo "$OUTPUT"
         echo 'Cannot flush logs.'
-        rm -f ${LOCK}
+        resumeserver
         exit 1
     fi
 
@@ -162,10 +200,10 @@ if ${ROTATE}; then
     ctlinnd -s logmode
 
     ##  Make a copy of the active file.
-    if [ -n ${ACTIVEFILE} ]; then
-        BASE=$(basename ${ACTIVEFILE})
-        rm -f ${OLD}/${BASE}.old
-        cp ${ACTIVEFILE} ${OLD}/${BASE}.old
+    if [ -n "${ACTIVEFILE}" ]; then
+        BASE=$(basename "${ACTIVEFILE}")
+        rm -f "${OLD}/${BASE}.old"
+        cp "${ACTIVEFILE}" "${OLD}/${BASE}.old"
     fi
 
     ##  These are live files, so use link rather than copy.
@@ -193,16 +231,16 @@ if ${ROTATE}; then
         fi
     done
 
-    ${PAUSED} && ctlinnd -s go "Flushing log and syslog files" 2>&1
+    resumeserver || RESUMESTATUS=1
 
-    cd ${OLD}
+    cd "${OLD}" || exit 1
     for F in ${LOGS}; do
         ##  Process the current (just-flushed) log.
         BASE=$(basename ${F})
         rm -f ${OLD}/${BASE}
         case ${F} in
-        ${SYSLOG_CRIT} | ${SYSLOG_ERR} | ${ERRLOG} | ${LOG} | \
-            ${SYSLOG_NOTICE} | ${PERLNOCEM})
+        "${SYSLOG_CRIT}" | "${SYSLOG_ERR}" | "${ERRLOG}" | "${LOG}" | \
+            "${SYSLOG_NOTICE}" | "${PERLNOCEM}")
             ##  Make a link that can be deleted (since if not rotating
             ##  we delete the copy that is made in ${TMPDIR}).
             if [ -f ${F}.old ]; then
@@ -211,10 +249,10 @@ if ${ROTATE}; then
                 ln ${OLD}/${BASE} ${OLD}/${BASE}.0
             fi
             ;;
-        ${ACTIVEFILE})
+        "${ACTIVEFILE}")
             mv ${BASE}.old ${OLD}/${BASE}
             ;;
-        ${UNWANTED_LOG})
+        "${UNWANTED_LOG}")
             ##  innreport assumes where unwanted.log exists, so leave it.
             ##  This log file is not reset because it keeps the count of
             ##  articles posted to newsgroups not present in the active file.
@@ -238,7 +276,7 @@ if ${ROTATE}; then
             ;;
         esac
     done
-    cd ${HERE}
+    cd "${HERE}" || exit 1
 
 else
     ##  Don't use the real OLD directory, instead use TMPDIR.
@@ -311,7 +349,7 @@ if [ ! -f ${OLD_PERLNOCEM} ]; then
 fi
 
 INNREPORT=${TMPDIR}/innreport$$
-if [ -s ${OLD_SYSLOG} -o -s ${OLD_LOG} ]; then
+if [ -s "${OLD_SYSLOG}" ] || [ -s "${OLD_LOG}" ]; then
     ${PATHBIN}/innreport -f ${PATHETC}/innreport.conf \
         ${OLD_LOG} ${OLD_SYSLOG} ${OLD_PERLNOCEM} >${INNREPORT}
     if [ -s ${INNREPORT} ]; then
@@ -325,7 +363,7 @@ rm -f ${OLD_LOG} ${OLD_SYSLOG} ${OLD_PERLNOCEM} ${INNREPORT}
 
 ##  Compress and rotate the logs.
 if ${ROTATE}; then
-    cd ${OLD}
+    cd "${OLD}" || exit 1
     if [ X${LOGCYCLES} = X ]; then
         LOGCYCLES=3
     fi
@@ -349,10 +387,7 @@ if ${ROTATE}; then
                 && mv ${BASE}.${EXT}${Z} ${BASE}.${NEXT}${Z}
         done
     done
-
-    ##  Remove lock.
-    rm -f ${LOCK}
 fi
 
 ##  All done.
-exit 0
+exit ${RESUMESTATUS}
