@@ -808,14 +808,19 @@ How many cache slots to reserve for open overview files.  If INN is
 writing overview files (see I<enableoverview>), I<ovmethod> is set to
 C<tradindexed>, and this is set to a value other than C<0>, INN will keep
 around and open that many recently written-to overview files in case more
-articles come in for those newsgroups.  Every overview cache slot consumes
-two file descriptors, so be careful not to set this value too high.  You
-may be able to use the C<ulimit -n> command to see how many open file
-descriptors your operating system allows.  innd(8) also uses an open file
-descriptor for each incoming feed and outgoing channel or batch file, and
-if it runs out of open file descriptors, it may throttle and stop accepting
-new news.  The default value is C<128> (which is probably still too low if
-you have a large number of file descriptors available).
+articles come in for those newsgroups.  The default is C<128> slots.
+
+Each cache slot uses two file descriptors.  B<tradindexed> allows one
+cache slot per four usable descriptors.  In B<innd>, the number of usable
+descriptors is the smaller of the process limit and the channel table
+size (see I<rlimitnofile>).  Other programs use the process limit.
+This leaves at least half the usable descriptor range for channels,
+other files and opening a new group before evicting an old one.
+
+You may need a smaller cache on a busy server.  Use C<ulimit -n> to check
+the file descriptor limit.  innd(8) uses an open file descriptor for each
+incoming feed and outgoing channel or batch file.  If it runs out of file
+descriptors, it may throttle and stop accepting new news.
 
 Please have a look at the documentation of the I<rlimitnofile> parameter,
 as increasing the default value may lead to an exhaustion of usable file
@@ -1122,8 +1127,10 @@ determined by nnrpd's PID and launch time.  Currently the information
 recorded includes initial connection and posting; only information about
 clients listed in F<nnrpd.track> is recorded.  In addition, every posted
 article will be saved in I<pathlog>/trackposts/track.I<message-id>, where
-I<message-id> is the message ID of the post.  This is a boolean value and
-the default is false.
+I<message-id> is the message ID of the post.  If the message ID contains a
+C</>, or the resulting file name would exceed the limit of the filesystem
+containing F<trackposts>, its canonical 32-digit hash is used in the file name
+instead.  This is a boolean value and the default is false.
 
 =item I<tradindexedmmap>
 
@@ -1485,7 +1492,7 @@ use it.
 
 =back
 
-Finally, here are the parameters that can be used to tighten the level
+Here are the parameters that can be used to tighten the level
 of security provided by TLS/SSL in case new attacks exploitable in NNTP
 on the TLS protocol or some supported cipher suite are discovered:
 
@@ -1559,6 +1566,30 @@ to be more secure).
 
 C<SSLv2> was formally deprecated by S<RFC 6176> in 2011, C<SSLv3>
 by S<RFC 7568> in 2015, C<TLSv1.0> and C<TLSv1.1> by S<RFC 8996> in 2021.
+
+=back
+
+The following parameter may help when debugging TLS/SSL connections:
+
+=over 4
+
+=item I<tlsloglevel>
+
+How much B<nnrpd> logs about TLS/SSL connections, from C<0> to C<4> (a higher
+value is treated as C<4>).  At C<1>, it logs the setup of each TLS/SSL
+connection, the handshake steps that failed, and the alerts other than a
+normal closure.  At C<2>, it also logs the start of the TLS/SSL engine and its
+failures to load the CA, certificate or key data, the steps of the handshake,
+and every alert.  At C<3>, it also logs a hexadecimal dump of the raw TLS/SSL
+records received during the handshake, and at C<4>, of all the records
+received on the connection (encrypted once the handshake is done).  The
+first records of the handshake are not encrypted, so these dumps show what the
+client sends in its first message, such as the name of the server it
+requested; with TLS 1.3, the later records of the handshake are encrypted.
+Values above C<2> can
+produce a lot of logs and should only be used temporarily for debugging.  This
+parameter is only used if B<nnrpd> is built with TLS/SSL support.  The default
+value is C<0>, which disables these messages.
 
 =back
 
@@ -1869,31 +1900,47 @@ innd closes it.  The default value is C<3600> (an hour).
 
 =item I<rlimitnofile>
 
-The maximum number of file descriptors that innd(8) or innfeed(8) can
-have open at once.  If innd(8) or innfeed(8) attempts to open more file
-descriptors than this value, it is possible the program may throttle or
-otherwise malfunction or suffer reduced functionality.  The number of open
-file descriptors is roughly the maximum number of incoming feeds and outgoing
-batches for innd(8) added to the number of outgoing streams for innfeed(8)
-and, if you are using the tradindexed overview method, the value of the
-I<overcachesize> parameter.  If I<rlimitnofile> is set to a negative value,
-the default limit of the operating system will be used; this will normally be
-adequate on systems other than Solaris.  Nearly all operating systems have
-some hard maximum limit beyond which this value cannot be raised, usually
-either 256, 1024, or 65536.  The default value of this parameter is C<-1>.
+The requested soft limit on the number of file descriptors that innd(8)
+or innfeed(8) can have open at once.  A negative value (the default is
+C<-1>) uses the inherited limit.  The operating system may impose a hard
+limit.
+
+Allow for incoming feeds and outgoing batches in innd(8) and outgoing
+streams in innfeed(8).  With the C<tradindexed> overview method, each
+cache slot also uses two descriptors (see I<overcachesize>).  Running out
+of descriptors can cause innd(8) to throttle.
+
+The largest value you can specify is C<FD_SETSIZE>, usually 1024.
+Higher configured values are ignored with a warning.  B<innd> can use
+only descriptors below C<FD_SETSIZE> for channels.  A higher inherited
+limit still allows other files and programs started by B<innd> to use
+additional descriptors.
+
+On builds with C<FD_SETSIZE> above 5000, B<innd> limits the memory used
+by its channel table.  It normally allocates 5000 entries or the sum of
+I<maxconnections>, the explicit B<-o> count (zero if omitted) and 20,
+whichever is larger, up to the available descriptor range.  When overview
+is enabled with C<tradindexed>, this allocation also reserves two
+descriptors for each usable overview cache slot and two for opening a new
+group before cache eviction.  This allocation caps channel descriptors,
+not the process soft limit.  B<innd> closes an accepted connection whose
+descriptor is outside the table, while ordinary files and programs it
+starts can use the higher descriptors.  A restart with C<ctlinnd xexec innd>
+recalculates the table size from the current configuration and inherited
+limit.
 
 Setting this parameter to C<256> on Solaris systems is
 highly recommended for 32-bit Solaris versions or 32-bit
 applications running on 64-bit Solaris, as well as 64-bit Solaris
 versions prior to 11.0.  See the L<Solaris documentation about file
 descriptors|https://support.oracle.com/knowledge/Sun%20Microsystems/1005979_1.html>
-for more details.
+for more details.  With a limit of C<256> descriptors and the
+C<tradindexed> overview method, set I<overcachesize> to C<64> or less
+to avoid a warning each time a program opens overview for writing.
 
-Note for expert users building INN from sources: if you need to use more than
-C<FD_SETSIZE> file descriptors (as defined in the F<sys/select.h> system
-header, usually defaulting to 1024), you can increase this value for instance
-to C<4096> by rebuilding INN with the C<-DLARGE_FD_SETSIZE=4096> option given
-to the compiler.
+If you need more channels than the system default for C<FD_SETSIZE>
+allows, you can raise it when building INN.  For example, to raise it
+to 4096, pass C<-DLARGE_FD_SETSIZE=4096> to the compiler.
 
 =back
 
