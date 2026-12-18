@@ -4,55 +4,75 @@
 
 set -eux
 
+MAKE=gmake
 os=$(uname -s)
+if [ "$os" = Linux ] && [ -f /etc/alpine-release ]; then
+    os=Alpine
+fi
 case "$os" in
-    Darwin)
-        brew install autoconf make berkeley-db cyrus-sasl openssl@3
-        set -- --with-sqlite3 \
-            --with-bdb="$(brew --prefix berkeley-db)" \
-            --with-sasl="$(brew --prefix cyrus-sasl)" \
-            --with-openssl="$(brew --prefix openssl@3)"
-        ;;
-    FreeBSD)
-        sudo pkg install -y autoconf gmake perl5 python3 sqlite3 \
-            libcanlock db18 cyrus-sasl p5-DBD-SQLite p5-Test-Pod
-        set -- --with-sqlite3=/usr/local --with-canlock=/usr/local \
-            --with-bdb --with-bdb-include=/usr/local/include/db18 \
-            --with-bdb-lib=/usr/local/lib/db18 --with-sasl=/usr/local \
-            --with-perl --with-python
-        ;;
-    NetBSD)
-        export PATH="/usr/pkg/bin:/usr/pkg/sbin:$PATH"
-        sudo /usr/pkg/bin/pkgin -y install autoconf gmake perl libcanlock \
-            db5 cyrus-sasl p5-DBD-SQLite p5-Test-Pod p5-Test-MinimumVersion
-        # INN links with -ldb. The pkgsrc db5 package names the library libdb5.
-        bdb_libdir=$(mktemp -d /tmp/inn-db5.XXXXXX)
-        ln -s /usr/pkg/lib/libdb5.so "$bdb_libdir/libdb.so"
-        export LDFLAGS="-Wl,-rpath,/usr/pkg/lib"
-        set -- --with-sqlite3=/usr --with-canlock=/usr/pkg \
-            --with-bdb --with-bdb-include=/usr/pkg/include/db5 \
-            --with-bdb-lib="$bdb_libdir" --with-sasl=/usr/pkg --with-perl
-        ;;
-    OpenBSD)
-        sudo pkg_add -I autoconf%2.72 gmake sqlite3 db%v4 cyrus-sasl-- \
-            p5-DBD-SQLite p5-Test-Pod
-        export AUTOCONF_VERSION=2.72
-        set -- --with-sqlite3=/usr/local --with-bdb=/usr/local \
-            --with-bdb-include=/usr/local/include/db4 --with-sasl=/usr/local
-        ;;
-    SunOS)
-        sudo pkg install build-essential system/header database/sqlite-3 \
-            library/security/openssl-3 runtime/python-313
-        export PATH="/usr/xpg4/bin:$PATH"
-        export CC="gcc -m64" PYTHON=/usr/bin/python3.13
-        # OmniOS libkrb5 lacks krb5_get_init_creds_opt_alloc and its free function.
-        set -- --with-sqlite3=/usr --with-openssl --with-zlib --with-python \
-            --without-krb5
-        ;;
-    *)
-        echo "Unsupported portability CI platform: $os" >&2
-        exit 1
-        ;;
+Alpine)
+    MAKE='make'
+    apk add --no-cache autoconf automake bison build-base flex linux-headers \
+        cyrus-sasl cyrus-sasl-dev db-dev gdbm-dev krb5-dev krb5-server \
+        linux-pam-dev openssl openssl-dev sqlite-dev zlib-dev \
+        perl perl-dev perl-dbd-sqlite perl-mime-tools perl-test-pod python3-dev \
+        procps-ng tzdata
+    set -- --enable-keywords --enable-tagged-hash \
+        --with-bdb --with-krb5 --with-openssl --with-perl --with-python \
+        --with-sasl --with-sqlite3 --with-zlib
+    ;;
+Darwin)
+    brew install autoconf automake make berkeley-db cyrus-sasl openssl@3
+    sasl_prefix=$(brew --prefix cyrus-sasl)
+    export PATH="$sasl_prefix/sbin:$PATH"
+    set -- --with-sqlite3 \
+        --with-bdb="$(brew --prefix berkeley-db)" \
+        --with-sasl="$sasl_prefix" \
+        --with-openssl="$(brew --prefix openssl@3)"
+    ;;
+FreeBSD)
+    MAKE='make'
+    sudo pkg install -y autoconf automake perl5 python3 sqlite3 \
+        libcanlock db18 cyrus-sasl p5-DBD-SQLite p5-Test-Pod
+    set -- --with-sqlite3=/usr/local --with-canlock=/usr/local \
+        --with-bdb --with-bdb-include=/usr/local/include/db18 \
+        --with-bdb-lib=/usr/local/lib/db18 --with-sasl=/usr/local \
+        --with-perl --with-python
+    ;;
+NetBSD)
+    MAKE='make'
+    export PATH="/usr/pkg/bin:/usr/pkg/sbin:$PATH"
+    sudo /usr/pkg/bin/pkgin -y install autoconf automake perl libcanlock \
+        db5 cyrus-sasl cy2-plain p5-DBD-SQLite p5-Test-Pod \
+        p5-Test-MinimumVersion
+    set -- --with-sqlite3=/usr
+    . ./ci/netbsd.sh
+    ;;
+OpenBSD)
+    MAKE='make'
+    sudo pkg_add -I autoconf%2.72 automake%1.16 sqlite3 db%v4 cyrus-sasl-- \
+        p5-DBD-SQLite p5-Test-Pod
+    export AUTOCONF_VERSION=2.72 AUTOMAKE_VERSION=1.16
+    # Use the base LibreSSL for both nnrpd and the test client.
+    export PATH="/usr/bin:$PATH"
+    openssl version
+    set -- --with-openssl=/usr --with-sqlite3=/usr/local --with-bdb=/usr/local \
+        --with-bdb-include=/usr/local/include/db4 --with-sasl=/usr/local
+    ;;
+SunOS)
+    sudo pkg install build-essential developer/build/automake system/header database/sqlite-3 \
+        library/security/openssl-3 runtime/python-313
+    export PATH="/usr/xpg4/bin:$PATH"
+    export CC="gcc -m64" PYTHON=/usr/bin/python3.13
+    # OmniOS libkrb5 lacks krb5_get_init_creds_opt_alloc and its free function.
+    set -- --with-sqlite3=/usr --with-openssl --with-zlib --with-python \
+        --without-krb5
+    ;;
+*)
+    echo "Unsupported portability CI platform: $os" >&2
+    exit 1
+    ;;
 esac
 
+export MAKE
 exec ci/test --portable "$@"
