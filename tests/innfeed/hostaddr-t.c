@@ -244,7 +244,7 @@ main(void)
     unsigned int savedBaseFrees;
     unsigned int savedInteriorFrees;
 
-    plan(22);
+    plan(25);
     check_stats();
     message_handlers_warn(1, message_log_stderr);
 
@@ -301,6 +301,24 @@ main(void)
        "changing the port refreshes the cached addresses immediately");
     is_int(elapsed.tv_sec + dnsExpPeriod, host->nextIpLookup,
            "the replacement has a full cache lifetime");
+
+    /* Reload just the ip-name, with the same port. */
+    elapsed.tv_sec++;
+    host->params = xmalloc(sizeof(params));
+    *host->params = params;
+    params.ipName = xstrdup("other.example");
+    params.peerName = xstrdup("dual");
+    hostReconfigure(host, &params);
+    lookup_failed = true;
+    ok(hostIpAddr(host) == NULL, "a failed lookup cannot return the old name");
+    lookup_failed = false;
+    elapsed.tv_sec += dnsRetPeriod;
+    addr = hostIpAddr(host);
+    ok(addr != NULL && addr->sa_family == AF_INET
+           && ((struct sockaddr_in *) (void *) addr)->sin_port == htons(1119),
+       "the retry returns an IPv4 address on the unchanged port");
+    is_int(elapsed.tv_sec + dnsExpPeriod, host->nextIpLookup,
+           "the new name has a full cache lifetime");
 
     /* Refresh after all addresses were removed from an IPv4-only answer. */
     ipv4Only = true;
