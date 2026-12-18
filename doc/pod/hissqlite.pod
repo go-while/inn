@@ -15,12 +15,14 @@ choice for a history database.
 
 Unlike C<hisv6>, hissqlite keeps everything in a single SQLite database
 file: there is no separate F<history> text file and no I<dbz> index files.
-Consequently the B<makedbz> and B<prunehistory> text-file tools do not
-apply, and the I<history> path simply names the database file (see
-L</CONFIGURATION>).  Each entry is keyed on the 16-byte MD5 hash of its
-Message-ID and is in one of three states: a real article (with a storage
-API token), a I<remembered> Message-ID (no token, recorded so a cancelled
-or expired article is not re-offered), or absent.
+Consequently B<makedbz> does not apply.  B<prunehistory> can remove
+storage tokens through the history API without a text file.  For the
+database path, see L</CONFIGURATION>.
+
+Each entry is keyed on the 16-byte MD5 hash of its Message-ID.  The
+database distinguishes a real article (with a storage API token), a
+I<remembered> Message-ID (no token, retained so that B<innd> can
+refuse a duplicate offer) and an absent Message-ID.
 
 Only one schema version of the hissqlite method currently exists,
 implemented since S<INN 2.8.0>.

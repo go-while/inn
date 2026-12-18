@@ -10,20 +10,19 @@ B<prunehistory> [B<-p>] [B<-f> I<filename>]
 
 =head1 DESCRIPTION
 
-B<prunehistory> modifies a history(5)-format text file to "remove"
-a set of tokens from it.  The tokens are removed by overwriting
-them with spaces, so that the size and position of any following entries
-does not change.  This has an effect similar to expiring the article, in
-that it is still mentioned in the history database but cannot be retrieved.
+B<prunehistory> removes storage tokens from entries in the history
+database selected by I<hismethod> in inn.conf(5).  The Message-IDs
+remain in history to suppress duplicates.  This operation does not
+remove the articles from the news spool or delete overview records.
 
-This program only works with the C<hisv6> history storage method.
+With C<hisv6>, B<prunehistory> updates the history text file in place
+without changing the offsets of subsequent entries.  With C<hissqlite>,
+it clears the token in each matching database row.
 
-B<prunehistory> reads the standard input.  The input is taken as a set of
-lines.  Blank lines and lines starting with a number sign (C<#>) are ignored.
-All other lines should consist of a message-ID followed by zero or more other
-fields (which are ignored).  The message-ID is used as the I<dbz> key to get
-an offset into the text file.  Since B<innd> only appends to the text file,
-B<prunehistory> does not need to have any interaction with it.
+B<prunehistory> reads one Message-ID per line from standard input.
+It ignores blank lines, lines starting with a number sign (C<#>) and
+any fields following the Message-ID.  Other lines that do not start
+with a Message-ID are reported unless B<-p> is used.
 
 =head1 OPTIONS
 
@@ -38,8 +37,9 @@ and comment lines are also passed through.)
 
 =item B<-f> I<filename>
 
-The default name of the F<history> file is I<pathhistory>/F<history>; to
-specify a different name, use the B<-f> flag.
+Use I<filename> instead of the default I<pathhistory>/F<history>.
+For C<hissqlite>, omit the F<.sqlite> suffix.  The history backend
+appends it automatically.
 
 =back
 
@@ -50,6 +50,6 @@ POD by Julien Élie.
 
 =head1 SEE ALSO
 
-history(5), innd(8), libinn_dbz(3).
+history(5), inn.conf(5), innd(8), libinn_dbz(3).
 
 =cut
