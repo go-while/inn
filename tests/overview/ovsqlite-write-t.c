@@ -7,6 +7,8 @@
  * Written by Kevin Bowling in 2026.
  */
 
+#define LIBTEST_NEW_FORMAT 1
+
 #include "portable/system.h"
 
 #include <errno.h>
@@ -32,10 +34,10 @@ static const TOKEN faketoken = {1, 1, ""};
 /* The server commits a WAL transaction after 250 ms without a modifying
    request.  Stay clearly below that when deciding that no commit may have
    happened yet, and wait much longer than that for one to appear. */
-#    define IDLE_SAFE_USEC 200000L
-#    define COMMIT_WAIT_SEC 3
-#    define BURST_ARTICLES 8
-#    define BURST_GAP_USEC 100000
+#    define IDLE_SAFE_USEC    200000L
+#    define COMMIT_WAIT_SEC   3
+#    define BURST_ARTICLES    8
+#    define BURST_GAP_USEC    100000
 #    define BUSY_TIMEOUT_MSEC 2000
 
 /* An independent connection to the database while the writer stays open.
@@ -75,8 +77,8 @@ snapshot_open(struct snapshot *snap)
     /* The writer or a checkpoint can hold a lock for a moment: wait for it
        instead of failing the test with SQLITE_BUSY. */
     sqlite3_busy_timeout(snap->db, BUSY_TIMEOUT_MSEC);
-    status = sqlite3_prepare_v2(snap->db, "pragma journal_mode", -1, &stmt,
-                                NULL);
+    status =
+        sqlite3_prepare_v2(snap->db, "pragma journal_mode", -1, &stmt, NULL);
     if (status != SQLITE_OK || sqlite3_step(stmt) != SQLITE_ROW
         || sqlite3_column_text(stmt, 0) == NULL)
         goto error;
@@ -298,27 +300,27 @@ run_burst_tests(void)
     *colon = '\0';
     fclose(f);
 
-    ok(1, OVopen(OV_READ | OV_WRITE));
+    ok(OVopen(OV_READ | OV_WRITE), "open SQLite overview for writing");
     wal = snapshot_open(&snap);
     if (wal <= 0) {
         if (wal < 0)
-            ok(2, false);
+            ok(false, "overview operation failed");
         else
-            skip(2, "SQLite did not enable WAL mode");
-        skip(3, wal < 0 ? "no independent connection"
-                        : "SQLite did not enable WAL mode");
+            skip("SQLite did not enable WAL mode");
+        skip(wal < 0 ? "no independent connection"
+                     : "SQLite did not enable WAL mode");
     } else if ((before = snapshot_count(&snap)) < 0) {
         diag("cannot count the committed articles before the burst");
-        ok(2, false);
-        ok(3, false);
+        ok(false, "overview operation failed");
+        ok(false, "overview operation failed");
     } else {
         /* Test 2: every gap is shorter than the idle limit, but the burst
            lasts longer than it, so nothing may be committed meanwhile. */
         burst = write_burst(&snap, group, before, &added, &last_write);
         if (burst < 0)
-            skip(2, "too slow to tell");
+            skip("too slow to tell");
         else
-            ok(2, burst == 1);
+            ok(burst == 1, "keep a write burst in one transaction");
 
         /* Test 3: once writes stop, the rows become visible although
            read requests keep arriving through the writer connection.
@@ -327,13 +329,14 @@ run_burst_tests(void)
            result then proves nothing. */
         commit = wait_for_commit(&snap, before + added, group, &last_write);
         if (commit < 0)
-            skip(3, "too slow to tell");
+            skip("too slow to tell");
         else
-            ok(3, commit == 1);
+            ok(commit == 1,
+               "commit after writes stop despite continued reads");
     }
     snapshot_close(&snap);
     OVclose();
-    ok(4, true);
+    ok(true, "overview closes");
 }
 #endif
 
@@ -354,7 +357,7 @@ main(int argc, char *argv[])
 
     if (argc > 1 && strcmp(argv[1], "burst") == 0) {
 #ifdef HAVE_SQLITE3
-        test_init(4);
+        plan(4);
         alarm(30);
         run_burst_tests();
         return 0;
@@ -362,7 +365,7 @@ main(int argc, char *argv[])
         skip_all("SQLite support not compiled");
 #endif
     }
-    test_init(4);
+    plan(4);
     /* The fresh server's configured 30-second transaction limit cannot
        produce a false pass before this whole-writer deadline. */
     alarm(20);
@@ -370,7 +373,7 @@ main(int argc, char *argv[])
     enter_data_directory();
 
     /* Test 1: open overview in read/write mode (connects to server). */
-    ok(1, OVopen(OV_READ | OV_WRITE));
+    ok(OVopen(OV_READ | OV_WRITE), "open SQLite overview for writing");
 
     /* Load test data from the same file used by overview-t.c. */
     f = fopen("overview/basic", "r");
@@ -429,7 +432,7 @@ main(int argc, char *argv[])
     fclose(f);
 
     /* Test 2: all articles were loaded. */
-    ok(2, narticles > 0);
+    ok(narticles > 0, "load articles");
 
     /* Test 3: idle commit makes rows visible before the writer disconnects.
        Direct readers see only committed rows, so use an independent
@@ -441,18 +444,19 @@ main(int argc, char *argv[])
 
         wal = snapshot_open(&snap);
         if (wal == 0)
-            skip(3, "SQLite did not enable WAL mode");
+            skip("SQLite did not enable WAL mode");
         else
-            ok(3, wal > 0 && wait_for_commit(&snap, narticles, NULL, NULL));
+            ok(wal > 0 && wait_for_commit(&snap, narticles, NULL, NULL),
+               "commit idle writes before disconnecting");
         snapshot_close(&snap);
     }
 #else
-    skip(3, "SQLite support not compiled");
+    skip("SQLite support not compiled");
 #endif
 
     /* Test 4: close succeeds. */
     OVclose();
-    ok(4, true);
+    ok(true, "overview closes");
 
     for (i = 0; i < ngroups; i++)
         free(seen_groups[i]);
