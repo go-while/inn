@@ -10,6 +10,11 @@
 
 #include "portable/system.h"
 
+#include <fcntl.h>
+#ifdef HAVE_SYS_SELECT_H
+#    include <sys/select.h>
+#endif
+
 #include "inn/messages.h"
 #include "tap/basic.h"
 #include "tap/messages.h"
@@ -19,6 +24,15 @@
 
 /* Need this because nnrpd is still bad about global variables. */
 double IDLEtime = 0;
+
+/* Descriptor opened by log_open_fd and the number of calls to it. */
+static int logged_fd = -1;
+static int log_calls = 0;
+
+/* A pipe whose write end the helper inherits, and whether log_wait_exit saw
+   the helper exit. */
+static int exit_pipe[2] = {-1, -1};
+static bool exit_seen = false;
 
 /* The basic information that we always send to the program. */
 static const char info[] = "\
@@ -72,13 +86,14 @@ validate_input(bool auth)
 }
 
 /* Run the test authenticator, checking its input and output.  Takes the fake
-   client struct, the argument to pass to the authenticator, the expected
-   username, and the expected error output.  Tries it both as a resolver and
-   an authenticator to be sure there are no surprises.  Returns the next test
-   number. */
+   client struct, the argument to pass to the authenticator, the timeout in
+   seconds, the expected username, and the expected error output.  Tries it
+   both as a resolver and an authenticator to be sure there are no surprises.
+   Returns the next test number. */
 static void
-test_external(struct client *client, const char *arg, const char *user,
-              const char *error)
+test_external_timeout(struct client *client, const char *arg,
+                      unsigned long timeout, const char *user,
+                      const char *error)
 {
     char *auth_test_path, *result, *command;
 
@@ -90,10 +105,11 @@ test_external(struct client *client, const char *arg, const char *user,
 
     basprintf(&command, "%s %s", auth_test_path, arg);
     errors_capture();
-    result = auth_external(client, command, ".", NULL, NULL);
+    result = auth_external(client, command, ".", NULL, NULL, timeout);
     errors_uncapture();
     validate_input(false);
     is_string(user, result, "user");
+    free(result);
     is_string(error, errors, "errors");
     if (errors && (error == NULL || strcmp(error, errors) != 0))
         warn("%s", errors);
@@ -101,17 +117,204 @@ test_external(struct client *client, const char *arg, const char *user,
     errors = NULL;
 
     errors_capture();
-    result = auth_external(client, command, ".", "tester", "s0pers3cret");
+    result =
+        auth_external(client, command, ".", "tester", "s0pers3cret", timeout);
     errors_uncapture();
     validate_input(true);
     is_string(user, result, "user with username and password");
+    free(result);
     is_string(error, errors, "errors with username and password");
     if (errors && (error == NULL || strcmp(error, errors) != 0))
         warn("%s", errors);
     free(errors);
     errors = NULL;
 
+    free(command);
     test_file_path_free(auth_test_path);
+}
+
+/* A warn and notice handler that opens a descriptor and keeps it, as
+   syslog() does when it (re)connects to the log socket.  It runs while
+   auth_external is still working, after the helper has exited. */
+static void
+log_open_fd(size_t len UNUSED, const char *fmt UNUSED, va_list args UNUSED,
+            int error UNUSED)
+{
+    log_calls++;
+    if (logged_fd < 0)
+        logged_fd = open("/dev/null", O_RDONLY);
+}
+
+/* Run the test authenticator with a handler that opens a descriptor while
+   auth_external logs the exit status, and check that auth_external does not
+   close that descriptor afterwards.  The pipes to the helper are already
+   closed at that point, so the new descriptor may reuse one of their
+   numbers. */
+static void
+test_fd_reuse(struct client *client, const char *arg)
+{
+    char *auth_test_path, *result, *command;
+
+    diag("descriptor reuse, mode %s", arg);
+
+    auth_test_path = test_file_path("nnrpd/auth-test");
+    if (auth_test_path == NULL)
+        bail("cannot find nnrpd/auth-test helper");
+    basprintf(&command, "%s %s", auth_test_path, arg);
+
+    logged_fd = -1;
+    log_calls = 0;
+    message_handlers_warn(1, log_open_fd);
+    message_handlers_notice(1, log_open_fd);
+    result = auth_external(client, command, ".", NULL, NULL, 5);
+    errors_uncapture();
+    unlink("input");
+    is_string(NULL, result, "no user from %s", arg);
+    free(result);
+    ok(log_calls > 0 && logged_fd >= 0, "%s: log handler opened a descriptor",
+       arg);
+    ok(logged_fd >= 0 && fcntl(logged_fd, F_GETFD) >= 0,
+       "%s: descriptor opened while logging still open afterwards", arg);
+    if (logged_fd >= 0)
+        close(logged_fd);
+    logged_fd = -1;
+
+    free(command);
+    test_file_path_free(auth_test_path);
+}
+
+/* A warn and notice handler that stores the message in errors as
+   errors_capture does.  The first call also waits for the helper to exit.
+   The helper inherited the write end of exit_pipe, so once this process has
+   closed its own copy, the read end reports end of file when the helper is
+   gone. */
+static void __attribute__((__format__(printf, 2, 0)))
+log_wait_exit(size_t len UNUSED, const char *fmt, va_list args,
+              int error UNUSED)
+{
+    char *message, *new_errors;
+    char byte;
+    fd_set set;
+    struct timeval tv;
+
+    bvasprintf(&message, fmt, args);
+    basprintf(&new_errors, "%s%s\n", errors == NULL ? "" : errors, message);
+    free(message);
+    free(errors);
+    errors = new_errors;
+
+    if (exit_pipe[1] < 0)
+        return;
+    close(exit_pipe[1]);
+    exit_pipe[1] = -1;
+    FD_ZERO(&set);
+    FD_SET(exit_pipe[0], &set);
+    tv.tv_sec = 10;
+    tv.tv_usec = 0;
+    if (select(exit_pipe[0] + 1, &set, NULL, NULL, &tv) == 1)
+        exit_seen = (read(exit_pipe[0], &byte, 1) == 0);
+}
+
+/* Run the test authenticator in a mode that writes a valid User line, an
+   error, and a line that is too long, and then exits successfully.  The log
+   handler holds auth_external at the error until the helper has exited, so
+   the long line and the end of standard error are waiting together and the
+   exit status is already known when auth_external goes on.  The user must be
+   refused and the long line reported all the same. */
+static void
+test_too_long(struct client *client)
+{
+    char *auth_test_path, *result, *command;
+
+    diag("mode too-long");
+
+    auth_test_path = test_file_path("nnrpd/auth-test");
+    if (auth_test_path == NULL)
+        bail("cannot find nnrpd/auth-test helper");
+    basprintf(&command, "%s too-long", auth_test_path);
+
+    if (pipe(exit_pipe) < 0)
+        sysbail("cannot create pipe");
+    exit_seen = false;
+    free(errors);
+    errors = NULL;
+    message_handlers_warn(1, log_wait_exit);
+    message_handlers_notice(1, log_wait_exit);
+    result = auth_external(client, command, ".", NULL, NULL, 5);
+    errors_uncapture();
+    if (exit_pipe[1] >= 0)
+        close(exit_pipe[1]);
+    close(exit_pipe[0]);
+    exit_pipe[0] = -1;
+    exit_pipe[1] = -1;
+    validate_input(false);
+    ok(exit_seen, "helper exited while its error was logged");
+    is_string(NULL, result, "no user after a line that is too long");
+    free(result);
+    is_string("example.com auth: program error: This is an error\n"
+              "example.com auth: output too long from program\n",
+              errors, "line that is too long is reported");
+    free(errors);
+    errors = NULL;
+
+    free(command);
+    test_file_path_free(auth_test_path);
+}
+
+/* Run the test authenticator in the mode where it sends a username, then
+   writes nothing until it is killed, and exits with status 0 on SIGTERM.
+   nnrpd kills it after its timeout, and the username must be discarded.
+   A helper that is never killed exits with status 1, which nnrpd logs, so
+   the timeout must be the only message.  This takes five seconds, so it is
+   only run once, without a password. */
+static void
+test_timeout(struct client *client)
+{
+    char *auth_test_path, *result, *command;
+
+    diag("mode timeout");
+
+    auth_test_path = test_file_path("nnrpd/auth-test");
+    if (auth_test_path == NULL)
+        bail("cannot find nnrpd/auth-test helper");
+
+    basprintf(&command, "%s timeout", auth_test_path);
+    errors_capture();
+    result = auth_external(client, command, ".", NULL, NULL, 5);
+    errors_uncapture();
+    validate_input(false);
+    is_string(NULL, result, "no user after a timeout");
+    free(result);
+    is_string("example.com auth: program timeout (no output for 5 s)\n", errors,
+              "only the timeout is reported");
+    free(errors);
+    errors = NULL;
+
+    free(command);
+    test_file_path_free(auth_test_path);
+}
+
+/* The same with the default timeout of five seconds. */
+static void
+test_external(struct client *client, const char *arg, const char *user,
+              const char *error)
+{
+    test_external_timeout(client, arg, 5, user, error);
+}
+
+/* Check one program_timeout value from readers.conf.  Takes the value and
+   the expected result: the number of seconds, or 0 if it must be rejected.
+   A rejected value must leave the output variable alone. */
+static void
+test_timeout_parse(const char *value, unsigned long expected)
+{
+    unsigned long timeout = 42;
+
+    is_int(expected != 0, auth_timeout_parse(value, &timeout),
+           "program_timeout \"%s\" is %s", value,
+           expected != 0 ? "valid" : "rejected");
+    is_int(expected != 0 ? expected : 42, timeout,
+           "program_timeout \"%s\" value", value);
 }
 
 int
@@ -119,13 +322,18 @@ main(void)
 {
     struct client *client;
     char *result;
+    char long_user[1017 + 1];
 
-    plan(12 * 6 + 2);
+    plan(16 * 6 + 2 * 18 + 4 + 2 * 3 + 4 + 3);
 
     client = client_new();
 
     test_external(client, "okay", "tester", NULL);
     test_external(client, "garbage", "tester", NULL);
+    test_external(client, "full-lines", "tester", NULL);
+    memset(long_user, 'x', sizeof(long_user) - 1);
+    long_user[sizeof(long_user) - 1] = '\0';
+    test_external(client, "split-crlf", long_user, NULL);
     test_external(client, "error", NULL,
                   "example.com auth: program error: This is an error\n");
     test_external(client, "interspersed", "tester",
@@ -143,14 +351,57 @@ main(void)
     test_external(client, "partial-error", NULL,
                   "example.com auth: program error: This is an error\n");
 
+    test_timeout(client);
+
+    /* The program answers after two seconds: too late for a timeout of one
+       second, in time for the default timeout. */
+    test_external_timeout(
+        client, "slow", 1, NULL,
+        "example.com auth: program timeout (no output for 1 s)\n");
+    test_external(client, "slow", "tester", NULL);
+
     errors_capture();
-    result = auth_external(client, "", ".", NULL, NULL);
+    result = auth_external(client, "", ".", NULL, NULL, 5);
     errors_uncapture();
     is_string(NULL, result, "empty external command returns no user");
     is_string("example.com auth: empty external command\n", errors,
               "empty external command is reported");
     free(errors);
     errors = NULL;
+
+    errors_capture();
+    result = auth_external(client, NULL, ".", NULL, NULL, 5);
+    errors_uncapture();
+    is_string(NULL, result, "null external command returns no user");
+    is_string("example.com auth: empty external command\n", errors,
+              "null external command is reported");
+    free(errors);
+    errors = NULL;
+
+    test_fd_reuse(client, "empty-error");
+    test_fd_reuse(client, "signal");
+
+    test_too_long(client);
+
+    /* Boundaries of the program_timeout parameter. */
+    test_timeout_parse("1", 1);
+    test_timeout_parse("5", 5);
+    test_timeout_parse("86400", 86400);
+    test_timeout_parse("0", 0);
+    test_timeout_parse("86401", 0);
+    test_timeout_parse("2147483647", 0);
+    test_timeout_parse("2147483648", 0);
+    test_timeout_parse("4294967296", 0);
+    test_timeout_parse("9223372036854775807", 0);
+    test_timeout_parse("18446744073709551615", 0);
+    test_timeout_parse("18446744073709551616", 0);
+    test_timeout_parse("99999999999999999999999999", 0);
+    test_timeout_parse("-1", 0);
+    test_timeout_parse("+5", 0);
+    test_timeout_parse(" 5", 0);
+    test_timeout_parse("5s", 0);
+    test_timeout_parse("", 0);
+    test_timeout_parse("0x10", 0);
 
     free(client);
     return 0;

@@ -13,6 +13,7 @@
 
 #include "portable/system.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -37,6 +38,31 @@ struct process {
 
 
 /*
+**  Parse the value of the program_timeout parameter of an auth group in
+**  readers.conf: a number of seconds between 1 and AUTH_TIMEOUT_MAX, in
+**  plain decimal digits.  The upper bound keeps the value well inside what
+**  a signed time_t, and select() on every platform, can take.  Returns true
+**  and stores the value in timeout if it is valid, and false otherwise.
+*/
+bool
+auth_timeout_parse(const char *value, unsigned long *timeout)
+{
+    char *end;
+    unsigned long seconds;
+
+    if (!isdigit((unsigned char) value[0]))
+        return false;
+    errno = 0;
+    seconds = strtoul(value, &end, 10);
+    if (*end != '\0' || errno == ERANGE || seconds < 1
+        || seconds > AUTH_TIMEOUT_MAX)
+        return false;
+    *timeout = seconds;
+    return true;
+}
+
+
+/*
 **  Given the client information struct, a string indicating the program to
 **  run (possibly including arguments) and the directory in which to look for
 **  the command if it's not fully qualified, start that program and return a
@@ -55,6 +81,10 @@ start_process(struct client *client, const char *command, const char *dir)
     struct vector *args;
 
     /* Parse the command and find the path to the binary. */
+    if (command == NULL) {
+        warn("%s auth: empty external command", client->host);
+        return NULL;
+    }
     args = vector_split_space(command, NULL);
     if (args->count == 0) {
         warn("%s auth: empty external command", client->host);
@@ -169,8 +199,6 @@ output(struct client *client, int fd, struct buffer *buffer,
     /* Read the data. */
     buffer_compact(buffer);
     count = buffer_read(buffer, fd);
-    if (buffer->left >= buffer->size - 1)
-        return -1;
     if (count < 0) {
         syswarn("%s auth: read error", client->host);
         return count;
@@ -178,6 +206,8 @@ output(struct client *client, int fd, struct buffer *buffer,
 
     /* If reached end of file, process anything left as a line. */
     if (count == 0) {
+        if (buffer->left >= buffer->size)
+            return -1;
         if (buffer->left > 0) {
             buffer->data[buffer->used + buffer->left] = '\0';
             handler(client, buffer->data + buffer->used, user);
@@ -200,6 +230,9 @@ output(struct client *client, int fd, struct buffer *buffer,
         start = buffer->data + buffer->used;
         line = memchr(start, '\n', buffer->left);
     }
+    /* The last available byte may still hold the newline on the next read. */
+    if (buffer->left >= buffer->size)
+        return -1;
     return count;
 }
 
@@ -210,16 +243,18 @@ output(struct client *client, int fd, struct buffer *buffer,
 **  an error, check and report on the exit status.  Returns the username in
 **  newly allocated memory, or NULL if none was found.
 **
-**  Currently, use a hard-coded five-second timeout for all programs.  This
-**  might need to be configurable later.
+**  The program is killed if it produces no output for timeout seconds.  The
+**  timeout applies to each wait for output, not to the total run time of the
+**  program.
 */
 static char *
-handle_output(struct client *client, struct process *process)
+handle_output(struct client *client, struct process *process,
+              unsigned long timeout)
 {
     fd_set fds, rfds;
     struct timeval tv;
     int maxfd, status, fd;
-    ssize_t count;
+    ssize_t count, error_count;
     pid_t result;
     struct buffer *readbuf;
     struct buffer *errorbuf;
@@ -242,7 +277,7 @@ handle_output(struct client *client, struct process *process)
 
     /* Loop until we get an error or end of file. */
     while (1) {
-        tv.tv_sec = 5;
+        tv.tv_sec = timeout;
         tv.tv_usec = 0;
         rfds = fds;
         start = TMRnow_double();
@@ -253,7 +288,8 @@ handle_output(struct client *client, struct process *process)
         /* Check for select timeout or errors. */
         if (status <= 0) {
             if (status == 0)
-                syswarn("%s auth: program timeout", client->host);
+                warn("%s auth: program timeout (no output for %lu s)",
+                     client->host, timeout);
             else {
                 if (errno == EINTR)
                     continue;
@@ -267,7 +303,9 @@ handle_output(struct client *client, struct process *process)
         /* Read from the read and error file descriptors.  If we see EOF or an
          * error from the read file descriptor, we're done.  If we see EOF or
          * an error from the error file descriptor, remove it from the set but
-         * continue waiting for output from the read file descriptor .*/
+         * continue waiting for output from the read file descriptor.  Keep
+         * the two results apart so that the error file descriptor cannot hide
+         * a failure on the read file descriptor. */
         done = false;
         count = 0;
         if (FD_ISSET(process->read_fd, &rfds)) {
@@ -278,18 +316,20 @@ handle_output(struct client *client, struct process *process)
         }
         if (!error_done && FD_ISSET(process->error_fd, &rfds)) {
             fd = process->error_fd;
-            count = output(client, fd, errorbuf, handle_error, &user);
-            if (count <= 0) {
+            error_count = output(client, fd, errorbuf, handle_error, &user);
+            if (error_count <= 0) {
                 error_done = true;
                 FD_CLR(fd, &fds);
                 maxfd = process->read_fd;
             }
-            if (count > 0)
+            if (error_count > 0)
                 errored = true;
         }
         if (done) {
             close(process->read_fd);
+            process->read_fd = -1;
             close(process->error_fd);
+            process->error_fd = -1;
             if (count < 0) {
                 warn("%s auth: output too long from program", client->host);
                 killed = true;
@@ -311,10 +351,13 @@ handle_output(struct client *client, struct process *process)
     }
 
     /* Check the exit status and fall through to fail if the external
-     * authentication program didn't exit successfully. */
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
-        return user;
-    else {
+     * authentication program didn't exit successfully.  A program we tried to
+     * kill fails even if it had already exited successfully, so the result
+     * doesn't depend on which happened first. */
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        if (!killed)
+            return user;
+    } else {
         if (WIFSIGNALED(status) && (!killed || WTERMSIG(status) != SIGTERM))
             notice("%s auth: program caught signal %d", client->host,
                    WTERMSIG(status));
@@ -351,15 +394,16 @@ append_client_info(struct client *client, struct buffer *data)
 
 /*
 **  Execute a program to get the remote username.  Takes the client info, the
-**  command to run, the subdirectory in which to look for programs, and
-**  optional username and password information to pass to the program.
+**  command to run, the subdirectory in which to look for programs, optional
+**  username and password information to pass to the program, and the number
+**  of seconds to wait for output from the program before killing it.
 **  Returns the username in newly allocated memory if successful, NULL
 **  otherwise.
 */
 char *
 auth_external(struct client *client, const char *command,
               const char *directory, const char *username,
-              const char *password)
+              const char *password, unsigned long timeout)
 {
     char *user;
     struct process *process;
@@ -383,9 +427,11 @@ auth_external(struct client *client, const char *command,
     buffer_free(input);
 
     /* Get the results. */
-    user = handle_output(client, process);
-    close(process->read_fd);
-    close(process->error_fd);
+    user = handle_output(client, process, timeout);
+    if (process->read_fd >= 0)
+        close(process->read_fd);
+    if (process->error_fd >= 0)
+        close(process->error_fd);
     free(process);
     return user;
 }

@@ -14,6 +14,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/ipc.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
@@ -27,6 +30,7 @@
 #include "tap/basic.h"
 
 #include "../storage/buffindexed/buffindexed.h"
+#include "../storage/ovinterface.h"
 #include "../storage/tradindexed/tradindexed.h"
 
 /* Used to set ovmethod to the value of OVTYPE. */
@@ -126,7 +130,7 @@ overview_init_buffindexed(void)
 
 /* Initialize the overview database. */
 static bool
-overview_init(void)
+overview_init(int fdlimit)
 {
     if (system("/bin/rm -rf ov-tmp") < 0)
         sysdie("Cannot rm ov-tmp");
@@ -134,6 +138,8 @@ overview_init(void)
         sysdie("Cannot mkdir ov-tmp");
     if (strcmp(innconf->ovmethod, "buffindexed") == 0)
         overview_init_buffindexed();
+    if (fdlimit > 0)
+        return OVopen_with_fdlimit(OV_READ | OV_WRITE, fdlimit);
     return OVopen(OV_READ | OV_WRITE);
 }
 
@@ -501,6 +507,42 @@ overview_verify_full_search(const char *data)
     return status;
 }
 
+/* With the index cache kept, as nnrpd keeps it, look up each group's high
+   water mark and one article past it.  The second lookup must fail without
+   reading past the cached index.  Called from hash_traverse like
+   overview_verify_groups. */
+static void
+overview_verify_cached_high(void *data, void *cookie)
+{
+    struct group *group = data;
+    bool *status = cookie;
+    void *search;
+    unsigned long artnum;
+    char *overview;
+    int length;
+    TOKEN token;
+    time_t arrived;
+
+    search = OVopensearch(group->group, group->low, group->high);
+    if (search == NULL) {
+        warn("Unable to open search for %s", group->group);
+        *status = false;
+        return;
+    }
+    while (OVsearch(search, &artnum, &overview, &length, &token, &arrived))
+        ;
+    OVclosesearch(search);
+    if (!OVgetartinfo(group->group, group->high, &token)) {
+        warn("Cached lookup of %s:%lu failed", group->group, group->high);
+        *status = false;
+    }
+    if (OVgetartinfo(group->group, group->high + 1, &token)) {
+        warn("Found %s:%lu past the high water mark", group->group,
+             group->high + 1);
+        *status = false;
+    }
+}
+
 /* Verify that a read-only buffindexed process can remap group.index after a
    writer grows it.  This specifically exercises mmap protection on the rare
    remap path rather than the protection used during initial open. */
@@ -562,6 +604,58 @@ overview_verify_readonly_remap(void)
     return okay;
 }
 
+/* Count descriptors before and after filling the tradindexed cache. */
+static int
+open_descriptors(int limit)
+{
+    int fd, count = 0;
+
+    for (fd = 0; fd < limit; fd++)
+        if (fcntl(fd, F_GETFD) >= 0)
+            count++;
+    return count;
+}
+
+/* Each cached group holds two files.  Write more groups than the cache
+   can hold to check that there is room to open a group before eviction. */
+static void
+check_cache(int test, int fdlimit, unsigned long configured, int expected)
+{
+    char group[32];
+    char flag[] = NF_FLAG_OK_STRING;
+    char line[] = "1\ttest\r\n";
+    int before, held, i;
+    int limit = getfdlimit();
+    bool result;
+
+    /* Allow for group.index and two files per group, including the group
+       opened before eviction.  The test may have inherited open files. */
+    if (limit - open_descriptors(limit) < 1 + 2 * (expected + 1)) {
+        skip(test, "too few free descriptors for this cache size");
+        return;
+    }
+    innconf->overcachesize = configured;
+    if (!overview_init(fdlimit))
+        die("Opening the overview database failed, cannot continue");
+    before = open_descriptors(limit);
+    for (i = 0; i < 80; i++) {
+        snprintf(group, sizeof(group), "example.group%d", i);
+        if (!OVgroupadd(group, 1, 0, flag)
+            || !OV_ADD(OVTYPE, group, 1, faketoken, line, sizeof(line) - 1, 1,
+                       0))
+            break;
+    }
+    held = open_descriptors(limit) - before;
+    result = i == 80 && held == 2 * expected && getfdlimit() == limit
+             && innconf->overcachesize == configured;
+    if (!result)
+        diag("wrote %d groups, kept %d descriptors (expected %d),"
+             " process limit %d, overcachesize %lu",
+             i, held, 2 * expected, getfdlimit(), innconf->overcachesize);
+    OVclose();
+    ok(test, result);
+}
+
 int
 main(void)
 {
@@ -570,7 +664,7 @@ main(void)
     int fd;
     char trailing = 0;
 
-    test_init(23);
+    test_init(30);
 
     if (access("../data/overview/basic", F_OK) == 0) {
         if (chdir("../data") < 0) {
@@ -587,7 +681,8 @@ main(void)
     }
 
     fake_innconf();
-    if (!overview_init())
+    /* Exercise the caller limit with both overview methods. */
+    if (!overview_init(128))
         die("Opening the overview database failed, cannot continue");
     ok(1, true);
 
@@ -602,7 +697,7 @@ main(void)
     OVclose();
     ok(6, true);
 
-    if (!overview_init())
+    if (!overview_init(0))
         die("Opening the overview database failed, cannot continue");
     ok(7, true);
 
@@ -617,7 +712,7 @@ main(void)
     OVclose();
     ok(12, true);
 
-    if (!overview_init())
+    if (!overview_init(0))
         die("Opening the overview database failed, cannot continue");
     ok(13, true);
 
@@ -629,7 +724,7 @@ main(void)
     OVclose();
     ok(17, true);
 
-    if (!overview_init())
+    if (!overview_init(0))
         die("Opening the overview database failed, cannot continue");
     ok(18, true);
 
@@ -640,7 +735,7 @@ main(void)
     OVclose();
 
     if (strcmp(innconf->ovmethod, "buffindexed") == 0) {
-        if (!overview_init())
+        if (!overview_init(0))
             die("Opening the overview database failed, cannot continue");
         status = overview_verify_readonly_remap();
         OVclose();
@@ -650,20 +745,58 @@ main(void)
     }
 
     if (strcmp(innconf->ovmethod, "buffindexed") == 0) {
+        bool cache = true;
+
+        if (!overview_init(0))
+            die("Opening the overview database failed, cannot continue");
+        groups = overview_load("overview/basic");
+        status = OVctl(OVCACHEKEEP, &cache);
+        hash_traverse(groups, overview_verify_cached_high, &status);
+        cache = false;
+        OVctl(OVCACHEKEEP, &cache);
+        hash_free(groups);
+        OVclose();
+        ok(22, status);
+    } else {
+        skip(22, "cached index lookup test is buffindexed-specific");
+    }
+
+    if (strcmp(innconf->ovmethod, "buffindexed") == 0) {
+        key_t key = ftok("ov-tmp/buffer", 0);
+
+        if (key == (key_t) -1 || key == IPC_PRIVATE)
+            bail("cannot get a usable IPC key for ov-tmp/buffer");
         fd = open("ov-tmp/group.index", O_WRONLY | O_APPEND);
         if (fd < 0 || xwrite(fd, &trailing, 1) != 1)
             sysbail("cannot append partial group.index entry");
         close(fd);
         status = OVopen(OV_READ | OV_WRITE);
-        ok(22, !status);
+        ok(23, !status);
         if (status)
             OVclose();
+        ok(24, shmget(key, 1, 0) == -1 && errno == ENOENT);
+        ok(25, semget(key, 0, 0) == -1 && errno == ENOENT);
     } else {
-        skip(22, "partial group.index test is buffindexed-specific");
+        skip(23, "partial group.index test is buffindexed-specific");
+        skip(24, "shared memory is buffindexed-specific");
+        skip(25, "semaphores are buffindexed-specific");
+    }
+
+    /* Run last since this lowers the process descriptor limit. */
+    if (strcmp(innconf->ovmethod, "tradindexed") != 0) {
+        skip_block(26, 4, "descriptor limit tests are tradindexed-specific");
+    } else if (getfdlimit() < 128 || setfdlimit(128) < 0
+               || getfdlimit() != 128) {
+        skip_block(26, 4, "cannot set a limit of 128 descriptors");
+    } else {
+        check_cache(26, 64, 64, 16);  /* Caller sets a lower limit. */
+        check_cache(27, 64, 8, 8);    /* Keep a smaller cache. */
+        check_cache(28, 256, 64, 32); /* Process limit wins. */
+        check_cache(29, 0, 64, 32);   /* Ordinary OVopen. */
     }
     if (system("/bin/rm -rf ov-tmp") < 0)
         sysdie("Cannot rm ov-tmp");
-    ok(23, true);
+    ok(30, true);
 
     return 0;
 }

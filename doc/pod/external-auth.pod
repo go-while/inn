@@ -91,8 +91,11 @@ C<User:aidan> is read by B<nnrpd> as a different username than
 C<User: aidan>.  If a domain is provided, it would for instance be
 C<User:aidan@domain>.
 
-Note that B<nnrpd> implements a five-second timeout for the receipt
-of this line.
+By default, B<nnrpd> allows five seconds between writes.  Set
+I<program_timeout> in the auth group in F<readers.conf> to change this
+interval.  When it expires, B<nnrpd> kills the program with C<SIGTERM>
+and considers it failed even if it already sent a C<User> line and exits
+with status 0.  It then tries the next resolver or authenticator, if any.
 
 =head1 Error Messages
 
