@@ -1066,6 +1066,7 @@ tests/lib/bloom-hiswalk-t.c           Integration test for Bloom filter with HIS
 tests/lib/bloom-t.c                   Tests for lib/bloom.c
 tests/lib/buffer-t.c                  Tests for lib/buffer.c
 tests/lib/canlock-t.c                 Tests for lib/canlock.c
+tests/lib/clientactive-t.c            Tests for active file LIST responses
 tests/lib/clock-t.c                   Tests for event loop deadlines
 tests/lib/concat-t.c                  Tests for lib/concat.c
 tests/lib/conffile-t.c                Tests for lib/conffile.c

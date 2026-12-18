@@ -76,6 +76,12 @@ CA_listopen(char *pathname, FILE *FromServer, FILE *ToServer,
 
     /* Slurp up the rest of the response. */
     while (fgets(buff, sizeof buff, FromServer) != NULL) {
+        /* A NUL or a short read hides the line ending.  Do not turn a
+           partial record into a valid entry or a LIST terminator. */
+        if (strchr(buff, '\n') == NULL) {
+            errno = EINVAL;
+            break;
+        }
         if ((p = strchr(buff, '\r')) != NULL)
             *p = '\0';
         if ((p = strchr(buff, '\n')) != NULL)
