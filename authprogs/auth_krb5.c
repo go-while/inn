@@ -7,7 +7,8 @@
 **  This program takes a username and password pair from nnrpd and checks
 **  their validity against a Kerberos KDC by attempting to obtain a TGT.
 **  With the -i <instance> command line option, appends /<instance> to
-**  the username prior to authentication.
+**  the username prior to authentication; a username that already contains
+**  a / or a \ is then rejected.
 **
 **  Special thanks to Von Welch <vwelch@vwelch.com> for giving me the initial
 **  code on which the Kerberos V authentication is based many years ago, and
@@ -178,7 +179,10 @@ krb5_check_password(const char *principal, const char *password)
         creds_valid = true;
         memset(&vopts, 0, sizeof(vopts));
         krb5_verify_init_creds_opt_init(&vopts);
-        code = krb5_verify_init_creds(ctx, &creds, princ, NULL, NULL, &vopts);
+        /* Use a local host principal from the default keytab when one is
+         * available.  Whether missing key material is fatal remains under
+         * the Kerberos library's verify_ap_req_nofail policy. */
+        code = krb5_verify_init_creds(ctx, &creds, NULL, NULL, NULL, &vopts);
     }
 
     if (code == 0)
@@ -234,6 +238,14 @@ main(int argc, char *argv[])
     /* May need to prepend instance name if -i option was given. */
     if (argc > 1) {
         if (argc == 3 && strcmp(argv[1], "-i") == 0) {
+            /* The instance is the only component allowed to differ, so
+               a username with its own instance would build a principal
+               with several instances (or one that is not the one the
+               administrator restricted logins to).  A trailing \ would
+               escape the / added before the instance, and Kerberos would
+               then parse a single component instead of user/instance. */
+            if (strpbrk(authinfo->username, "/\\") != NULL)
+                die("username contains / or \\, not allowed with -i");
             xasprintf(&new_user, "%s/%s", authinfo->username, argv[2]);
             free(authinfo->username);
             authinfo->username = new_user;
