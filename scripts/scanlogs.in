@@ -56,10 +56,11 @@ for F in ${INNFEEDCONF}; do
 done
 NNTPSEND=${MOST_LOGS}/nntpsend.log
 PERLNOCEM=${MOST_LOGS}/perl-nocem.log
+PULLNEWS=${MOST_LOGS}/pullnews.log
 SENDIHAVE=${MOST_LOGS}/send-ihave.log
 SENDUUCP=${MOST_LOGS}/send-uucp.log
 LIVEFILES="${CONTROLBATCH} ${INNFEED} ${NNTPSEND} ${PERLNOCEM} \
-    ${SENDIHAVE} ${SENDUUCP}"
+    ${PULLNEWS} ${SENDIHAVE} ${SENDUUCP}"
 
 ##  Where news.daily places expire output, unless noexplog was used.
 EXPLOG=${MOST_LOGS}/expire.log
@@ -124,10 +125,11 @@ if ${ROTATE}; then
         echo "$0: Locked by $(cat ${LOCK})"
         exit 1
     }
-    trap "rm -f ${LOCK}; exit 0" 1 2 3 15
+    trap 'rm -f "${LOCK}"' 0
+    trap 'exit 0' 1 2 3 15
 
     HERE=$(pwd)
-    cd ${MOST_LOGS}
+    cd "${MOST_LOGS}" || exit 1
     test ! -d ${OLD} && mkdir ${OLD}
 
     ctlinnd -s logmode
@@ -137,10 +139,9 @@ if ${ROTATE}; then
     ##  First, flush log files to be sure everything has been recorded
     ##  before rotating them.
     OUTPUT=$(ctlinnd flushlogs 2>&1)
-    if [ "$OUTPUT" != "Ok" -a "$OUTPUT" != "In debug mode" ]; then
+    if [ "$OUTPUT" != "Ok" ] && [ "$OUTPUT" != "In debug mode" ]; then
         echo "$OUTPUT"
         echo 'Cannot flush logs.'
-        rm -f ${LOCK}
         exit 1
     fi
 
@@ -162,20 +163,32 @@ if ${ROTATE}; then
     ctlinnd -s logmode
 
     ##  Make a copy of the active file.
-    if [ -n ${ACTIVEFILE} ]; then
-        BASE=$(basename ${ACTIVEFILE})
-        rm -f ${OLD}/${BASE}.old
-        cp ${ACTIVEFILE} ${OLD}/${BASE}.old
+    if [ -n "${ACTIVEFILE}" ]; then
+        BASE=$(basename "${ACTIVEFILE}")
+        rm -f "${OLD}/${BASE}.old"
+        cp "${ACTIVEFILE}" "${OLD}/${BASE}.old"
     fi
 
     ##  These are live files, so use link rather than copy.
+    ##  pullnews keeps its log file open, in append mode, and never reopens
+    ##  it: copy that file and truncate the original, like syslog files.
     for F in ${LIVEFILES}; do
         if [ -f ${F} ]; then
             rm -f ${F}.old ${F}.new
-            ln ${F} ${F}.old
-            touch ${F}.new
-            chmod 0660 ${F}.new
-            mv ${F}.new ${F}
+            if [ "${F}" = "${PULLNEWS}" ]; then
+                ##  Only empty it once it is safely copied.
+                if cp ${F} ${F}.old; then
+                    cat /dev/null >${F}
+                else
+                    rm -f ${F}.old
+                    echo "Cannot copy ${F}; not rotated" 1>&2
+                fi
+            else
+                ln ${F} ${F}.old
+                touch ${F}.new
+                chmod 0660 ${F}.new
+                mv ${F}.new ${F}
+            fi
         fi
     done
 
@@ -195,14 +208,14 @@ if ${ROTATE}; then
 
     ${PAUSED} && ctlinnd -s go "Flushing log and syslog files" 2>&1
 
-    cd ${OLD}
+    cd "${OLD}" || exit 1
     for F in ${LOGS}; do
         ##  Process the current (just-flushed) log.
         BASE=$(basename ${F})
         rm -f ${OLD}/${BASE}
         case ${F} in
-        ${SYSLOG_CRIT} | ${SYSLOG_ERR} | ${ERRLOG} | ${LOG} | \
-            ${SYSLOG_NOTICE} | ${PERLNOCEM})
+        "${SYSLOG_CRIT}" | "${SYSLOG_ERR}" | "${ERRLOG}" | "${LOG}" | \
+            "${SYSLOG_NOTICE}" | "${PERLNOCEM}")
             ##  Make a link that can be deleted (since if not rotating
             ##  we delete the copy that is made in ${TMPDIR}).
             if [ -f ${F}.old ]; then
@@ -211,10 +224,17 @@ if ${ROTATE}; then
                 ln ${OLD}/${BASE} ${OLD}/${BASE}.0
             fi
             ;;
-        ${ACTIVEFILE})
+        "${ACTIVEFILE}")
             mv ${BASE}.old ${OLD}/${BASE}
             ;;
-        ${UNWANTED_LOG})
+        "${PULLNEWS}")
+            ##  Copied and truncated above; without a copy, leave the file
+            ##  where it is rather than move it away from a running pullnews.
+            if [ -f "${F}.old" ]; then
+                mv "${F}.old" "${OLD}/${BASE}"
+            fi
+            ;;
+        "${UNWANTED_LOG}")
             ##  innreport assumes where unwanted.log exists, so leave it.
             ##  This log file is not reset because it keeps the count of
             ##  articles posted to newsgroups not present in the active file.
@@ -238,7 +258,7 @@ if ${ROTATE}; then
             ;;
         esac
     done
-    cd ${HERE}
+    cd "${HERE}" || exit 1
 
 else
     ##  Don't use the real OLD directory, instead use TMPDIR.
@@ -311,7 +331,7 @@ if [ ! -f ${OLD_PERLNOCEM} ]; then
 fi
 
 INNREPORT=${TMPDIR}/innreport$$
-if [ -s ${OLD_SYSLOG} -o -s ${OLD_LOG} ]; then
+if [ -s "${OLD_SYSLOG}" ] || [ -s "${OLD_LOG}" ]; then
     ${PATHBIN}/innreport -f ${PATHETC}/innreport.conf \
         ${OLD_LOG} ${OLD_SYSLOG} ${OLD_PERLNOCEM} >${INNREPORT}
     if [ -s ${INNREPORT} ]; then
@@ -325,7 +345,7 @@ rm -f ${OLD_LOG} ${OLD_SYSLOG} ${OLD_PERLNOCEM} ${INNREPORT}
 
 ##  Compress and rotate the logs.
 if ${ROTATE}; then
-    cd ${OLD}
+    cd "${OLD}" || exit 1
     if [ X${LOGCYCLES} = X ]; then
         LOGCYCLES=3
     fi
@@ -349,9 +369,6 @@ if ${ROTATE}; then
                 && mv ${BASE}.${EXT}${Z} ${BASE}.${NEXT}${Z}
         done
     done
-
-    ##  Remove lock.
-    rm -f ${LOCK}
 fi
 
 ##  All done.
