@@ -273,6 +273,14 @@ logged through syslog.  With its default settings, B<rsyslog> wrote a
 literal C<#012> at the end of these lines.  The scripts use the new
 INN::Utils::Syslog Perl module for that.
 
+=item *
+
+Setting COPT or CFLAGS on the B<make> command line, as in C<make COPT=-O2>,
+no longer drops C<-fPIE> from the compiler options while programs are still
+linked with C<-pie>.  With linkers such as B<ld.lld>, such builds failed
+with relocation errors.  C<-fPIE> is still added only when hardening flags
+are enabled, which is the default.
+
 =back
 
 =head1 Upgrading to 2.7.5

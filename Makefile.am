@@ -16,6 +16,10 @@ AM_CPPFLAGS = -I$(builddir)/include -I$(srcdir)/include \
     -I$(srcdir)/history -I$(srcdir)/tests \
     $(object_cppflags)
 
+# Configure links programs with -pie when supported.  Repeat -fPIE here
+# so that a COPT or CFLAGS override does not drop it.
+AM_CFLAGS = $(PIE_CFLAGS)
+
 # Both SQLite and Berkeley DB storage may use compression.
 storage_ldflags = $(BDB_LDFLAGS) $(SQLITE3_LDFLAGS) $(ZLIB_LDFLAGS)
 storage_libs = $(BDB_LIBS) $(SQLITE3_LIBS) $(ZLIB_LIBS)

@@ -840,10 +840,16 @@ dnl Solaris has a separate libssp, so -fstack-protector-strong also has
 dnl to be passed to the linker.  And we assume that if the linker does not
 dnl accept -fstack-protector-strong, the build is likely to fail (like on AIX
 dnl where libssp_nonshared may not be present).
+dnl
+dnl PIE_CFLAGS repeats -fPIE for the Makefile, which adds it to every
+dnl compile so that overriding COPT or CFLAGS on the make command line
+dnl still builds objects that link with -pie.
+PIE_CFLAGS=
 AS_IF([test x"$inn_enable_hardening_flags" = xyes],
     [INN_PROG_CC_FLAG([-fPIE],
         [CFLAGS="${CFLAGS} -fPIE"
          CC_WARNINGS="${CC_WARNINGS} -fPIE"
+         PIE_CFLAGS=-fPIE
          INN_PROG_LD_FLAG([-pie], [LDFLAGS="${LDFLAGS} -pie"], [])])
      INN_PROG_CC_FLAG([-D_FORTIFY_SOURCE=2],
         [CFLAGS="${CFLAGS} -D_FORTIFY_SOURCE=2"
@@ -862,6 +868,7 @@ AS_IF([test x"$inn_enable_hardening_flags" = xyes],
         [LDFLAGS="${LDFLAGS} -Wl,-z,relro"], [])
      INN_PROG_LD_FLAG([-Wl,-z,now],
         [LDFLAGS="${LDFLAGS} -Wl,-z,now"], [])])
+AC_SUBST([PIE_CFLAGS])
 
 dnl The linker shipped with Xcode 15 and later warns about libraries given
 dnl several times on the command line.  This is done on purpose: some INN
