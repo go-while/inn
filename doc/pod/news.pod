@@ -746,6 +746,15 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+In the report mailed by B<news.daily>, the messages of B<expire> and the other
+problems met while expiring now come before the output of B<scanlogs>, instead
+of after the long B<innreport> statistics, so that a broken F<expire.ctl> file
+is noticed.  The headers of the sections are unchanged, but scripts parsing
+the report may need adapting if they rely on the order of its sections.
+Thanks to Paul Tomblin for the suggestion.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
