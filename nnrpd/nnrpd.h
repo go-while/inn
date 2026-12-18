@@ -17,6 +17,7 @@
 #endif
 #include <time.h>
 
+#include "inn/history.h"
 #include "inn/libinn.h"
 #include "inn/nntp.h"
 #include "inn/paths.h"
@@ -78,6 +79,7 @@ typedef struct _ACCESSGROUP {
     int addinjectiondate;
     int addinjectionpostingaccount;
     int addinjectionpostinghost;
+    bool addprocesstitleuser;
     char *nnrpdposthost;
     unsigned long nnrpdpostport;
     int nnrpdoverstats;
@@ -202,14 +204,15 @@ EXTERN ARTNUM ARTlow;          /* Current low number for group. */
 EXTERN unsigned long ARTcount; /* Number of articles in group. */
 EXTERN long MaxBytesPerSecond; /* Maximum bytes per sec a client can use,
                                   defaults to 0. */
-EXTERN long ARTget;
+
+EXTERN unsigned long long ARTget;     /* ARTICLE, HEAD and BODY responses. */
+EXTERN unsigned long long ARTgetsize; /* Article bytes with terminators. */
+EXTERN unsigned long long OVERcount;  /* Number of (X)OVER commands. */
+EXTERN unsigned long long OVERhit;    /* Overview records found. */
+EXTERN unsigned long long OVERmiss;   /* Overview records skipped. */
+EXTERN unsigned long long OVERsize;   /* Bytes in overview records found. */
 EXTERN long ARTgettime;
-EXTERN long ARTgetsize;
-EXTERN long OVERcount;    /* Number of (X)OVER commands. */
-EXTERN long OVERhit;      /* Number of (X)OVER records found in overview. */
-EXTERN long OVERmiss;     /* Number of (X)OVER records found in articles. */
 EXTERN long OVERtime;     /* Number of ms spent sending (X)OVER data. */
-EXTERN long OVERsize;     /* Number of bytes of (X)OVER data sent. */
 EXTERN long OVERdbz;      /* Number of ms spent reading dbz data. */
 EXTERN long OVERseek;     /* Number of ms spent seeking history. */
 EXTERN long OVERget;      /* Number of ms spent reading history. */
@@ -242,13 +245,21 @@ extern bool PerlLoaded;
 
 extern const char *ARTpost(char *article, char *idbuff, bool *permanent);
 extern void ARTclose(void);
+extern const char *ARTfindvirtualpath(const char *path, const char *end,
+                                      const char *virtual_path,
+                                      size_t virtual_len);
 extern int TrimSpaces(char *line);
 extern void InitBackoffConstants(void);
 extern char *PostRecFilename(char *ip, char *user);
 extern int LockPostRec(char *path);
 extern void UnlockPostRec(char *path);
+extern char *TrackPostPath(const char *directory, const char *message_id,
+                           long name_max);
+extern FILE *TrackPostOpen(char *directory, const char *message_id,
+                           char **path);
 extern int RateLimit(long *sleeptime, char *path);
 extern void ExitWithStats(int x, bool readconf) __attribute__((__noreturn__));
+extern void SetTitleUser(void);
 extern char *GetHeader(const char *header, bool stripspaces);
 extern void GRPreport(void);
 extern ARTNUM GRPexactcount(char *group, ARTNUM low, ARTNUM high);
@@ -257,7 +268,7 @@ extern bool PERMartok(void);
 extern void PERMgetinitialaccess(char *readersconf);
 extern void PERMgetaccess(bool initialconnection);
 extern void PERMgetpermissions(void);
-extern void PERMlogin(char *uname, char *pass, int *code, char *errorstr);
+extern bool PERMlogin(char *uname, char *pass, int *code, char *errorstr);
 extern bool PERMmatch(char **Pats, char **list);
 extern bool ParseDistlist(char ***argvp, char *list);
 extern void SetDefaultAccess(ACCESSGROUP *);
