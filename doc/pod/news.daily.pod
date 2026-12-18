@@ -65,6 +65,14 @@ collecting all the output and mailing it.
 
 =back
 
+The mailed report begins with the status report of B<innstat> and the output
+of the programs run before expiration.  Then come the messages of B<expire>,
+B<expireover> and the renumbering of the F<active> file, so that problems with
+them are seen first, and only then the output of B<scanlogs>: the error
+messages found in the log files and the statistics of B<innreport>.  The
+report ends with the status report after expiration and the output of the
+programs given with the B<postexec> keyword.
+
 Please note that this program should be run under the news administrator's
 account (usually C<news>), not as root.  By default, B<news.daily> performs
 all of its functions and mails the output to the news administrator, which
@@ -130,10 +138,10 @@ I<enableoverview> is set to true in F<inn.conf>.
 
 =item B<expireoverflags>=I<args>
 
-If the B<expireover> keyword is used, this keyword may be used to specify
-the flags to be passed to B<expireover>.  If the B<delayrm> keyword is used,
-then the default value is B<-z> and the list of deleted files; otherwise, the
-default value is B<-s>.
+Pass these flags to B<expireover> when it runs.  By default, B<expireover>
+opens the history database.  Use B<expireoverflags=-s> to have it check
+the spool directly for every article without opening history.  B<news.daily>
+appends any flags required by B<delayrm> and B<lowmark>.
 
 =item B<flags>=I<args>
 
@@ -181,7 +189,7 @@ is used.
 
 =item B<nologs>
 
-After expiration, B<scanlogs> is invoked to process the log files.  Using this
+Before expiration, B<scanlogs> is invoked to process the log files.  Using this
 keyword disables all log processing functions.
 
 =item B<nomail>
