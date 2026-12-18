@@ -250,11 +250,22 @@ if ($^O eq 'linux' || ($^O eq 'freebsd' && $built{HAVE_SETPROCTITLE})) {
         sub {
             my ($client, $pid) = @_;
             expect_reply($client, qr/^20[01] /);
-            open(my $ps, '-|', 'ps', '-ww', '-o', 'args=', '-p', $pid)
-              or die "ps: $!";
-            my $title = <$ps>;
-            close($ps) or die "ps failed\n";
-            defined $title or die "ps returned no title\n";
+            my $title;
+            if ($^O eq 'linux') {
+                # BusyBox ps has no -ww or -p, so read the title directly.
+                open(my $cmd, '<', "/proc/$pid/cmdline")
+                  or die "/proc/$pid/cmdline: $!";
+                local $/;
+                $title = <$cmd>;
+                close($cmd);
+                $title =~ tr/\0/ / if defined $title;
+            } else {
+                open(my $ps, '-|', 'ps', '-ww', '-o', 'args=', '-p', $pid)
+                  or die "ps: $!";
+                $title = <$ps>;
+                close($ps) or die "ps failed\n";
+            }
+            defined $title or die "no process title\n";
             $title =~ /nnrpd: 127\.0\.0\.1 connect/
               or die "unexpected process title: $title";
             print {$client} "QUIT\r\n";
