@@ -1057,7 +1057,8 @@ tdx_index_rebuild_finish(struct group_index *index, struct group_entry *entry,
 **  group entry.
 */
 bool
-tdx_expire(const char *group, ARTNUM *low, struct history *history)
+tdx_expire(const char *group, ARTNUM *low,
+           const struct overview_lookup *lookup)
 {
     struct group_index *index;
     struct group_entry *entry;
@@ -1089,7 +1090,7 @@ tdx_expire(const char *group, ARTNUM *low, struct history *history)
     data = tdx_data_open(index, group, entry);
     if (data == NULL)
         goto fail;
-    if (!tdx_data_expire_start(group, data, &new_entry, history))
+    if (!tdx_data_expire_start(group, data, &new_entry, lookup))
         goto fail;
     old_inode = entry->indexinode;
     old_base = entry->base;
@@ -1588,8 +1589,8 @@ tdx_index_audit(bool fix)
         return;
     }
     if (expected != st.st_size) {
-        syswarn("tradindexed: %lu bytes of trailing trash in %s",
-                (unsigned long) (st.st_size - expected), index->path);
+        warn("tradindexed: %lu bytes of trailing trash in %s",
+             (unsigned long) (st.st_size - expected), index->path);
         if (fix)
             if (ftruncate(index->fd, expected) < 0)
                 syswarn("tradindexed: cannot truncate %s", index->path);

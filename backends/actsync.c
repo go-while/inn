@@ -970,15 +970,6 @@ get_active(char *host, int hostid, int *len, struct grp *grp, int *errs)
         }
 
         /*
-         * if the hi water length is too small, malloc and resize
-         */
-        if (i != ARTNUMPRINTSIZE) {
-            p = xmalloc(ARTNUMPRINTSIZE + 1);
-            memcpy(p, cur->hi,
-                   ((i > ARTNUMPRINTSIZE) ? ARTNUMPRINTSIZE : i) + 1);
-        }
-
-        /*
          * check for bad chars in the low water mark
          */
         for (p = cur->low, i = 0; *p && isdigit((unsigned char) *p);
@@ -1001,15 +992,6 @@ get_active(char *host, int hostid, int *len, struct grp *grp, int *errs)
                      cur->name, cur->hi, i, ARTNUMPRINTSIZE);
             cur->ignore |= ERROR_FORMAT;
             continue;
-        }
-
-        /*
-         * if the low water length is too small, malloc and resize
-         */
-        if (i != ARTNUMPRINTSIZE) {
-            p = xmalloc(ARTNUMPRINTSIZE + 1);
-            memcpy(p, cur->low,
-                   ((i > ARTNUMPRINTSIZE) ? ARTNUMPRINTSIZE : i) + 1);
         }
 
         /* check for a bad group type */
@@ -1089,10 +1071,10 @@ get_active(char *host, int hostid, int *len, struct grp *grp, int *errs)
         warn("STATUS: found %d line errors from %s", *errs, host);
 
     /* determine why we stopped */
+    if (QIOtoolong(qp))
+        die("line %d from host %s is too long", cnt + 1, host);
     if (QIOerror(qp))
-        sysdie("cannot read temp file for %s at line %d", host, cnt);
-    else if (QIOtoolong(qp))
-        sysdie("line %d from host %s is too long", cnt, host);
+        sysdie("cannot read temp file for %s at line %d", host, cnt + 1);
 
     /* all done */
     if (is_file) {
