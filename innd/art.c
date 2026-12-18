@@ -927,6 +927,10 @@ ARTparseheader(CHANNEL *cp)
                 ARTerror(cp, "No headers");
             } else {
                 i += 2;
+                /* No preceding CRLF introduces the first header. */
+                if (data->HeaderLines == 0 && bp->data[cp->Start] == '.'
+                    && bp->data[cp->Start + 1] == '.')
+                    data->DotStuffedLines++;
                 data->HeaderLines++;
                 if (bp->data[i] != ' ' && bp->data[i] != '\t') {
                     ARTcheckheader(cp, i - data->CurHeader);
@@ -991,6 +995,12 @@ ARTparsebody(CHANNEL *cp)
             cp->Next = i;
             return;
         }
+
+        /* The header parser consumed the blank line.  Count the first
+           body line at its own CRLF, after ruling out an empty body. */
+        if (data->Lines == 0 && bp->data[i + 1] == '\n'
+            && bp->data[data->Body] == '.' && bp->data[data->Body + 1] == '.')
+            data->DotStuffedLines++;
 
         if (memcmp(&bp->data[i], "\r\n.\r\n", 5) == 0) {
             if (cp->State == CSeatarticle)

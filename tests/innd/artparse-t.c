@@ -77,6 +77,13 @@ static const struct {
     TEST_ARTICLE(
         "Test: one\r\n continuation\r\n..Dot: value\r\n\r\nbody\r\n.\r\n", "",
         0, 0, 1, 3),
+    TEST_ARTICLE("..Dot: value\r\n\r\nbody\r\n.\r\n", "", 0, 0, 1, 1),
+    TEST_ARTICLE("Test: one\r\n\r\n..text\r\n.\r\n", "", 0, 0, 1, 1),
+    TEST_ARTICLE("..Dot: one\r\n\r\n..\r\n..two\r\n.\r\n", "", 0, 0, 3, 1),
+    TEST_ARTICLE("Test: one\r\n\r\n.\r\n", "", 0, 0, 0, 1),
+    TEST_ARTICLE(".Dot: value\r\n\r\nbody\r\n.\r\n", "", 0, 0, 0, 1),
+    TEST_ARTICLE("Test: one\r\n\r\n.text\r\n.\r\n", "", 0, 0, 0, 1),
+    TEST_ARTICLE(".Dot: one\r\n\r\n.text\r\n.\r\n", "", 0, 0, 0, 1),
 #undef TEST_ARTICLE
 };
 

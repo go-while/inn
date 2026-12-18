@@ -94,6 +94,12 @@ L</Upgrading from 2.6 to 2.7> as well.
 
 =item *
 
+For newly received articles, B<innd> now excludes the extra dot used
+for NNTP dot stuffing on the first header line and the first body line
+when calculating the C<:bytes> overview field.
+
+=item *
+
 The B<-o> flag of B<innfeed>, which limits the amount of article data
 kept in memory, now works.  Previously, B<innfeed> always stopped at
 startup with an assertion failure when it was given.  Its value must
