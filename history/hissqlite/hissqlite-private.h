@@ -22,9 +22,9 @@
 **  sqlite-helper.{c,h} and sqlite-helper-gen are shared with the ovsqlite
 **  overview backend (lib/ and include/inn/).
 */
-#include "hissqlite-init.h"
-#include "hissqlite-main.h"
-#include "hissqlite-read.h"
+#include "history/hissqlite/hissqlite-init.h"
+#include "history/hissqlite/hissqlite-main.h"
+#include "history/hissqlite/hissqlite-read.h"
 
 #define HISSQLITE_SCHEMA_VERSION  1
 
@@ -77,6 +77,7 @@ struct hissqlite {
     size_t batch_size;    /* writes per transaction; 0 = autocommit. */
     size_t batch_pending; /* writes in the currently open batch. */
     bool batch_open;      /* an explicit batch transaction is open. */
+    bool forgetall;       /* Drop tokenless entries of any age during expiry. */
 
     /* Reader side (used when opened HIS_RDONLY in WAL mode). */
     hissqlite_read_t read;
