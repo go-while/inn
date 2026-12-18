@@ -65,12 +65,19 @@ Configures a particular CNFS cycbuff.  <name> is a symbolic name for the
 buffer, to be used later in a metacycbuff line.  It must be no longer than
 seven characters.  <file> is the full path to the buffer file or block
 device, and must be no longer than 63 characters.  <size> is the length of
-the buffer in kilobytes (S<1 KB> is 1024 bytes).  If <file> is not a block
-device, it should be S<< <size> * 1024 bytes >> long.
+the buffer in kilobytes (S<1 KB> is 1024 bytes), as a positive decimal
+number.  If <file> is not a block device, it should be S<< <size> * 1024
+bytes >> long; a warning is logged if it is smaller when the cycbuff is
+opened for writing.
 
 If you're trying to stay under S<2 GB>, keep your sizes below C<2097152>.
 
-Note that CNFSv4 supports files and partitions up to S<16 TB>.
+Note that CNFSv4 supports files and partitions up to S<16 TB>, that is a
+<size> of at most C<17179869184>, with the default block size of S<4 KB>
+used for new cycbuffs, and up to S<64 TB> with S<16 KB> blocks.  A size
+larger than C<68719476736> is rejected.  A new cycbuff is not initialized if
+it is larger than its block size allows (S<16 TB> with S<4 KB> blocks); for
+an existing one, a warning is logged.
 
 =item I<metacycbuff>:<name>:<buffer>[,<buffer>,...][:<mode>]
 

@@ -441,6 +441,37 @@ CNFSReadFreeAndCycle(CYCBUFF *cycbuff)
     return;
 }
 
+/*
+** Parse the size of a cycbuff, in kilobytes.  Return the length in bytes, or
+** 0 if the size is not a positive decimal number or the length does not fit.
+** Tokens store block numbers in 32 bits; the block size is only known once
+** the header is read, so allow 2^32 blocks of CNFS_MAX_BLOCKSIZE (64 TB).
+*/
+static off_t
+CNFSparse_size(const char *s)
+{
+    uintmax_t kb = 0;
+    uintmax_t max;
+
+    max = ((uintmax_t) 1 << (sizeof(off_t) * CHAR_BIT - 1)) - 1;
+    if (max > (uintmax_t) CNFS_MAX_BLOCKSIZE << 32)
+        max = (uintmax_t) CNFS_MAX_BLOCKSIZE << 32;
+    while (isspace((unsigned char) *s))
+        s++;
+    if (!isdigit((unsigned char) *s))
+        return 0;
+    for (; isdigit((unsigned char) *s); s++) {
+        kb = kb * 10 + (uintmax_t) (*s - '0');
+        if (kb > max / 1024)
+            return 0;
+    }
+    while (isspace((unsigned char) *s))
+        s++;
+    if (*s != '\0' || kb == 0)
+        return 0;
+    return (off_t) kb * 1024;
+}
+
 static bool
 CNFSparse_part_line(char *l)
 {
@@ -490,8 +521,14 @@ CNFSparse_part_line(char *l)
     l = ++p;
 
     /* Length/size of symbolic partition */
-    len =
-        strtoul(l, NULL, 10) * (off_t) 1024; /* This value in KB in decimal */
+    len = CNFSparse_size(l); /* This value in KB in decimal */
+    if (len == 0) {
+        warn("CNFS: bad size '%s' for '%s' cycbuff (must be a positive"
+             " number of KB, at most 64 TB)",
+             l, cycbuff->name);
+        free(cycbuff);
+        return false;
+    }
     if (S_ISREG(sb.st_mode) && len != sb.st_size) {
         if (sizeof(CYCBUFFEXTERN) > (size_t) sb.st_size) {
             notice("CNFS: length must be at least '%lu' for '%s' cycbuff(%lu "
@@ -501,6 +538,10 @@ CNFSparse_part_line(char *l)
             free(cycbuff);
             return false;
         }
+        if (SMopenmode && len > sb.st_size)
+            warn("CNFS: file '%s' is smaller than the size configured for"
+                 " '%s' cycbuff",
+                 cycbuff->path, cycbuff->name);
     }
     cycbuff->len = len;
     cycbuff->fd = -1;
@@ -676,6 +717,7 @@ CNFSinit_disks(CYCBUFF *cycbuff)
     off_t tmpo;
     off_t minartoffset;
     bool oneshot;
+    bool fresh;
 
     /*
     ** Discover the state of our cycbuffs.  If any of them are in icky shape,
@@ -722,6 +764,7 @@ CNFSinit_disks(CYCBUFF *cycbuff)
         */
         rpx = (CYCBUFFEXTERN *) cycbuff->bitfield;
         cycbuff->magicver = 0;
+        fresh = false;
         if (strncmp(rpx->magic, CNFS_MAGICV3, strlen(CNFS_MAGICV3)) == 0) {
             cycbuff->magicver = 3;
             cycbuff->blksz = 512;
@@ -776,6 +819,7 @@ CNFSinit_disks(CYCBUFF *cycbuff)
         } else {
             notice("CNFS: no magic cookie found for cycbuff %s, initializing",
                    cycbuff->name);
+            fresh = true;
             cycbuff->magicver = 4;
             cycbuff->free = cycbuff->minartoffset;
             cycbuff->updated = 0;
@@ -786,6 +830,17 @@ CNFSinit_disks(CYCBUFF *cycbuff)
             cycbuff->blksz = CNFS_DFL_BLOCKSIZE;
             cycbuff->free = 0;
             memset(cycbuff->metaname, '\0', CNFSNASIZ);
+        }
+        /* Storage tokens hold a 32-bit block number. */
+        if ((uintmax_t) cycbuff->len > ((uintmax_t) cycbuff->blksz << 32)) {
+            if (fresh) {
+                warn("CNFS: cycbuff %s is too large for %u-byte blocks",
+                     cycbuff->name, (unsigned int) cycbuff->blksz);
+                return false;
+            }
+            warn("CNFS: cycbuff %s is too large for its %u-byte blocks, "
+                 "articles past the limit cannot be retrieved",
+                 cycbuff->name, (unsigned int) cycbuff->blksz);
         }
         /*
         ** The minimum article offset will be the size of the bitfield itself,

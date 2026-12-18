@@ -134,6 +134,7 @@ storage/archive
 storage/archive-path
 storage/caf
 storage/cancel-tombstone
+storage/cnfs-config
 storage/cnfs-refresh
 storage/makedbz
 storage/makehistory

@@ -82,6 +82,15 @@ article.  The C<OVSTATALL> control now affects only B<OVexpiregroup>.
 Programs that relied on F<inn/ov.h> to include F<inn/history.h> must
 now include F<inn/history.h> explicitly.
 
+=item *
+
+Check that each cycbuff size in F<cycbuff.conf> is a plain number of
+kilobytes.  The CNFS storage method now fails to initialize if a size has
+trailing characters other than blanks (such as C<1024k>) or a sign, is
+zero, or exceeds S<64 TB>.  The configured size of an already initialized
+cycbuff must still match the length stored in its header, so a cycbuff
+created with a wrong size has to be recreated.
+
 =back
 
 If you are upgrading from S<INN 2.7.4> or earlier, see also
@@ -272,6 +281,18 @@ and B<pgpverify>) no longer send two newlines at the end of each message
 logged through syslog.  With its default settings, B<rsyslog> wrote a
 literal C<#012> at the end of these lines.  The scripts use the new
 INN::Utils::Syslog Perl module for that.
+
+=item *
+
+CNFS now rejects a cycbuff size in F<cycbuff.conf> that is not a positive
+decimal number of kilobytes, such as C<0> or C<1024k>, or that exceeds
+S<64 TB>, the limit with the largest block size (S<16 TB> with the default
+S<4 KB> blocks).  Such sizes were silently accepted, so a large size given
+in bytes instead of kilobytes went unnoticed.  A warning is now also logged
+when a cycbuff file opened for writing is smaller than its configured size.
+A new cycbuff larger than S<16 TB> with the default S<4 KB> blocks is no
+longer initialized, since its storage tokens could not address articles
+beyond that limit; an existing one only gets a warning.
 
 =back
 
