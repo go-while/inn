@@ -9,6 +9,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <syslog.h>
 
@@ -234,6 +235,7 @@ EXTERN bool LLOGenable;
 
 extern const char *NNRPinstance;
 extern bool laxmid;
+extern volatile sig_atomic_t GotPipe;
 #if defined(HAVE_OPENSSL) || defined(HAVE_SASL)
 extern bool encryption_layer_on;
 #endif

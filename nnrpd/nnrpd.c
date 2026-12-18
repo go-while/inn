@@ -116,7 +116,7 @@ static double STATstart;
 static double STATfinish;
 static char *PushedBack;
 static volatile sig_atomic_t ChangeTrace;
-static volatile sig_atomic_t GotPipe;
+volatile sig_atomic_t GotPipe;
 static bool DaemonMode = false;
 static bool ForeGroundMode = false;
 static const char *HostErrorStr;

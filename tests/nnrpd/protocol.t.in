@@ -179,7 +179,7 @@ sub expect_wire {
 }
 
 sub start_post_server {
-    my ($message_id) = @_;
+    my ($message_id, $nnrpd_pid_pipe) = @_;
     my $listener = IO::Socket::INET->new(
         LocalAddr => '127.0.0.1', Listen => 1, Proto => 'tcp',
     ) or die "listen for posts: $!";
@@ -199,6 +199,13 @@ sub start_post_server {
             $line eq "IHAVE $message_id\r\n"
               or die "expected IHAVE $message_id, received $line";
             print {$server} "335 send article\r\n";
+            if ($nnrpd_pid_pipe) {
+                # Make nnrpd see a SIGPIPE while it is posting.
+                my $nnrpd_pid = <$nnrpd_pid_pipe>;
+                defined $nnrpd_pid or die "no nnrpd pid received\n";
+                chomp $nnrpd_pid;
+                kill 'PIPE', $nnrpd_pid or die "kill nnrpd: $!";
+            }
             my $saw_message_id = 0;
 
             while (defined($line = <$server>)) {
@@ -231,7 +238,7 @@ my @short_fields = (
 my @long_commands = ('HDR References', 'XHDR References', 'XPAT References');
 my @xref_commands = qw(HEAD ARTICLE HDR);
 print '1..',
-  scalar(@short_fields) + @long_commands + @xref_cases * @xref_commands + 18,
+  scalar(@short_fields) + @long_commands + @xref_cases * @xref_commands + 19,
   "\n";
 
 check_reader(
@@ -445,6 +452,41 @@ if (!$post_error) {
 $number++;
 print($post_error ? 'not ok' : 'ok',
     " $number - POST tracks a slash Message-ID\n",
+);
+print "# $_\n" for split(/\n/, $post_error);
+
+# A SIGPIPE caused by the posting server must not end the client session.
+my $pipe_id = '<sigpipe@example.com>';
+pipe(my $pid_read, my $pid_write) or die "pipe: $!";
+($post_pid, $post_port) = start_post_server($pipe_id, $pid_read);
+close $pid_read;
+(my $pipe_readers = $post_readers) =~ s/(nnrpdpostport:) \d+/$1 $post_port/;
+$post_error = reader_session(
+    $root, $pipe_readers, 0,
+    sub {
+        my ($client, $nnrpd_pid) = @_;
+        print {$pid_write} "$nnrpd_pid\n";
+        close $pid_write;
+        my $date = strftime('%a, %d %b %Y %H:%M:%S +0000', gmtime);
+        expect_reply($client, qr/^20[01] /);
+        print {$client} "POST\r\n";
+        expect_reply($client, qr/^340 /);
+        print {$client} join(
+            "\r\n", 'From: reader@example.com',
+            'Newsgroups: example.test', 'Subject: signalled post',
+            "Date: $date", "Message-ID: $pipe_id", '', 'Body.', '',
+          ),
+          ".\r\n";
+        expect_reply($client, qr/^240 /);
+        print {$client} "QUIT\r\n";
+        expect_reply($client, qr/^205 /);
+    },
+);
+waitpid($post_pid, 0) == $post_pid && $? == 0
+  or $post_error .= "post server wait status $?\n";
+$number++;
+print($post_error ? 'not ok' : 'ok',
+    " $number - POST survives a SIGPIPE from the posting server\n",
 );
 print "# $_\n" for split(/\n/, $post_error);
 my @post_headers = (

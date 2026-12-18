@@ -861,8 +861,10 @@ MailArticle(char *group, char *article)
     }
     fprintf(F, "\n");
     i = strlen(article);
-    if (fwrite(article, 1, i, F) != (size_t) i)
+    if (fwrite(article, 1, i, F) != (size_t) i) {
+        pclose(F);
         return "Can't send article";
+    }
     if (FLUSH_ERROR(F)) {
         pclose(F);
         return CANTSEND;
@@ -1407,6 +1409,8 @@ ARTpost(char *article, char *idbuff, bool *permanent)
                      PERMaccessconf->nnrpdposthost
                          ? PERMaccessconf->nnrpdposthost
                          : "innd");
+            fclose(FromServer);
+            fclose(ToServer);
             return Spoolit(article, Error);
         }
         i = OfferArticle(buff, (int) sizeof buff, FromServer, ToServer);

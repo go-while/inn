@@ -631,6 +631,7 @@ CMDpost(int ac, char *av[])
     char idbuff[SMBUF];
     static int backoff_inited = false;
     bool ihave, permanent;
+    sig_atomic_t gotpipe;
 
     ihave = (strcasecmp(av[0], "IHAVE") == 0);
 
@@ -830,8 +831,11 @@ CMDpost(int ac, char *av[])
         return;
     }
 
-    /* Send the article to the server. */
+    /* Send the article to the server.  ARTpost handles a broken connection
+     * to the posting server; its SIGPIPE does not concern the client. */
+    gotpipe = GotPipe;
     response = ARTpost(article, idbuff, &permanent);
+    GotPipe = gotpipe;
     if (response == NULL) {
         notice("%s %s ok %s", Client.host, ihave ? "ihave" : "post", idbuff);
         Reply("%d Article received %s\r\n",
