@@ -668,9 +668,9 @@ seems all right, commit these changes.
 
 =item *
 
-Make sure that F<samples/control.ctl> and F<samples/nocem.ctl> are in sync
-with the master version at
-L<https://downloads.isc.org/pub/usenet/CONFIG/control.ctl> and
+Make sure that changes made during the release cycle to
+F<samples/control.ctl>, maintained in INN, have been reviewed.
+Make sure that F<samples/nocem.ctl> is in sync with
 L<https://rosalind.home.xs4all.nl/nocemreg/nocemreg.html>.
 
 =back
