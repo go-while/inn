@@ -14,6 +14,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/ipc.h>
 #include <sys/sem.h>
 #include <sys/shm.h>
@@ -238,21 +239,22 @@ overview_verify_groups(void *data, void *cookie)
 {
     struct group *group = (struct group *) data;
     bool *status = (bool *) cookie;
-    int low, high, count, flag;
+    ARTNUM low, high;
+    int count, flag;
 
     if (!OVgroupstats(group->group, &low, &high, &count, &flag)) {
         warn("Unable to get data for %s", group->group);
         *status = false;
         return;
     }
-    if ((unsigned long) low != group->low) {
+    if (low != group->low) {
         warn("Low article wrong for %s: %lu != %lu", group->group,
-             (unsigned long) low, group->low);
+             low, group->low);
         *status = false;
     }
-    if ((unsigned long) high != group->high) {
+    if (high != group->high) {
         warn("High article wrong for %s: %lu != %lu", group->group,
-             (unsigned long) high, group->high);
+             high, group->high);
         *status = false;
     }
     if ((unsigned long) count != group->count) {
@@ -554,7 +556,8 @@ overview_verify_readonly_remap(void)
     char target[] = "remap.1024";
     char byte;
     int ready[2], resume[2], result[2];
-    int i, low, high, count, seenflag, status;
+    int i, count, seenflag, status;
+    ARTNUM low, high;
     pid_t child;
     bool okay = true;
 
@@ -661,10 +664,14 @@ main(void)
 {
     struct hash *groups;
     bool status;
+    ARTNUM low, high;
+    const ARTNUM first = (ARTNUM) INT_MAX + 1;
+    char wide_group[] = "example.wide-marks";
+    char flag[] = NF_FLAG_OK_STRING;
     int fd;
     char trailing = 0;
 
-    test_init(30);
+    test_init(31);
 
     if (access("../data/overview/basic", F_OK) == 0) {
         if (chdir("../data") < 0) {
@@ -731,6 +738,10 @@ main(void)
     groups = overview_load("overview/bogus");
     ok(19, true);
     ok(20, overview_verify_data("overview/bogus"));
+    status = OVgroupadd(wide_group, first, first + 1, flag)
+             && OVgroupstats(wide_group, &low, &high, NULL, NULL)
+             && low == first && high == first + 1;
+    ok(21, status);
     hash_free(groups);
     OVclose();
 
@@ -739,9 +750,9 @@ main(void)
             die("Opening the overview database failed, cannot continue");
         status = overview_verify_readonly_remap();
         OVclose();
-        ok(21, status);
+        ok(22, status);
     } else {
-        skip(21, "read-only remap test is buffindexed-specific");
+        skip(22, "read-only remap test is buffindexed-specific");
     }
 
     if (strcmp(innconf->ovmethod, "buffindexed") == 0) {
@@ -756,9 +767,9 @@ main(void)
         OVctl(OVCACHEKEEP, &cache);
         hash_free(groups);
         OVclose();
-        ok(22, status);
+        ok(23, status);
     } else {
-        skip(22, "cached index lookup test is buffindexed-specific");
+        skip(23, "cached index lookup test is buffindexed-specific");
     }
 
     if (strcmp(innconf->ovmethod, "buffindexed") == 0) {
@@ -771,32 +782,32 @@ main(void)
             sysbail("cannot append partial group.index entry");
         close(fd);
         status = OVopen(OV_READ | OV_WRITE);
-        ok(23, !status);
+        ok(24, !status);
         if (status)
             OVclose();
-        ok(24, shmget(key, 1, 0) == -1 && errno == ENOENT);
-        ok(25, semget(key, 0, 0) == -1 && errno == ENOENT);
+        ok(25, shmget(key, 1, 0) == -1 && errno == ENOENT);
+        ok(26, semget(key, 0, 0) == -1 && errno == ENOENT);
     } else {
-        skip(23, "partial group.index test is buffindexed-specific");
-        skip(24, "shared memory is buffindexed-specific");
-        skip(25, "semaphores are buffindexed-specific");
+        skip(24, "partial group.index test is buffindexed-specific");
+        skip(25, "shared memory is buffindexed-specific");
+        skip(26, "semaphores are buffindexed-specific");
     }
 
     /* Run last since this lowers the process descriptor limit. */
     if (strcmp(innconf->ovmethod, "tradindexed") != 0) {
-        skip_block(26, 4, "descriptor limit tests are tradindexed-specific");
+        skip_block(27, 4, "descriptor limit tests are tradindexed-specific");
     } else if (getfdlimit() < 128 || setfdlimit(128) < 0
                || getfdlimit() != 128) {
-        skip_block(26, 4, "cannot set a limit of 128 descriptors");
+        skip_block(27, 4, "cannot set a limit of 128 descriptors");
     } else {
-        check_cache(26, 64, 64, 16);  /* Caller sets a lower limit. */
-        check_cache(27, 64, 8, 8);    /* Keep a smaller cache. */
-        check_cache(28, 256, 64, 32); /* Process limit wins. */
-        check_cache(29, 0, 64, 32);   /* Ordinary OVopen. */
+        check_cache(27, 64, 64, 16);  /* Caller sets a lower limit. */
+        check_cache(28, 64, 8, 8);    /* Keep a smaller cache. */
+        check_cache(29, 256, 64, 32); /* Process limit wins. */
+        check_cache(30, 0, 64, 32);   /* Ordinary OVopen. */
     }
     if (system("/bin/rm -rf ov-tmp") < 0)
         sysdie("Cannot rm ov-tmp");
-    ok(30, true);
+    ok(31, true);
 
     return 0;
 }

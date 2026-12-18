@@ -138,7 +138,8 @@ wait_for_commit(struct snapshot *snap, long long expected, const char *group,
     struct timeval start, request = {0, 0};
     long long count;
     long gap, longest = 0;
-    int lo, hi, n, flag;
+    ARTNUM lo, hi;
+    int n, flag;
 
     if (group != NULL)
         request = *last_write;
@@ -191,7 +192,8 @@ write_burst(struct snapshot *snap, const char *group, long long before,
 {
     char line[512];
     struct timeval started, previous = {0, 0};
-    int lo, hi, n, flag, i;
+    ARTNUM lo, hi;
+    int n, flag, i;
     unsigned long artnum;
     long long count;
     long span;
