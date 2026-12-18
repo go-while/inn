@@ -43,6 +43,7 @@ struct group_data {
     off_t indexlen;
     off_t datalen;
     ino_t indexinode;
+    ino_t entryinode; /* Index inode of the group entry when opened. */
     int refcount;
 };
 
@@ -113,6 +114,14 @@ void tdx_index_close(struct group_index *);
 /* Open the overview information for a particular group. */
 struct group_data *tdx_data_open(struct group_index *, const char *group,
                                  struct group_entry *);
+
+/* Lock or unlock the group entry, as writers do while replacing its files,
+   and open the group data while holding that lock. */
+bool tdx_index_lock_entry(struct group_index *, struct group_entry *,
+                          enum inn_locktype);
+struct group_data *tdx_data_open_locked(struct group_index *,
+                                        const char *group,
+                                        struct group_entry *);
 
 /* Add a new overview entry. */
 bool tdx_data_add(struct group_index *, struct group_entry *,

@@ -12,6 +12,8 @@
 
 #include "portable/system.h"
 
+#include <errno.h>
+
 #include "inn/innconf.h"
 #include "inn/libinn.h"
 #include "inn/messages.h"
@@ -43,11 +45,43 @@ static struct group_data *
 data_cache_open(struct tradindexed *global, const char *group,
                 struct group_entry *entry)
 {
-    struct group_data *data;
+    struct group_data *data, *fresh;
 
     if (global->cache == NULL)
         return tdx_data_open(global->index, group, entry);
     data = tdx_cache_lookup(global->cache, entry->hash);
+
+    /* A reader's cached files stay open while writers replace them or
+       change the group base.  Replace them once the group entry changed,
+       under the group lock that writers hold while replacing the files.
+       Keep the cached files if the lock cannot be taken or the new files do
+       not match the entry.  Writers handle this in tdx_data_add. */
+    if (data != NULL && !data->writable
+        && (data->entryinode != entry->indexinode
+            || data->base != entry->base)) {
+        if (!tdx_index_lock_entry(global->index, entry, INN_LOCK_READ))
+            return data;
+        errno = 0;
+        fresh = tdx_data_open_locked(global->index, group, entry);
+        if (fresh == NULL && (errno == EMFILE || errno == ENFILE)
+            && data->refcount == 1) {
+            /* Free the descriptors of the cached files and try again. */
+            tdx_cache_delete(global->cache, entry->hash);
+            data = NULL;
+            fresh = tdx_data_open_locked(global->index, group, entry);
+        }
+        tdx_index_lock_entry(global->index, entry, INN_LOCK_UNLOCK);
+        if (fresh != NULL && fresh->indexinode != fresh->entryinode) {
+            tdx_data_close(fresh);
+            fresh = NULL;
+        }
+        if (fresh == NULL)
+            return data;
+        if (data != NULL)
+            tdx_cache_delete(global->cache, entry->hash);
+        tdx_cache_insert(global->cache, entry->hash, fresh);
+        return fresh;
+    }
     if (data == NULL) {
         data = tdx_data_open(global->index, group, entry);
         if (data == NULL)
@@ -75,8 +109,11 @@ data_cache_reopen(struct tradindexed *global, const char *group,
 {
     if (global->cache == NULL)
         tdx_data_close(data);
-    else
+    else if (data->writable || data->base == entry->base)
         tdx_cache_delete(global->cache, entry->hash);
+
+    /* Otherwise data_cache_open() replaces a reader's cached files only if
+       the new ones match the group entry. */
     return data_cache_open(global, group, entry);
 }
 

@@ -1156,6 +1156,7 @@ tests/overview/ovsqlite-t.c           Unit tests for ovsqlite direct reader
 tests/overview/ovsqlite-write-t.c     Writer helper for ovsqlite integration test
 tests/overview/tdx-cache-t.c          Tests for tradindexed cache eviction
 tests/overview/tdx-group-t.c          Tests for tradindexed group index sizes
+tests/overview/tdx-nommap-t.c         Tests for tradindexed reader refreshes
 tests/overview/xref-t.c               Test storing overview data by Xref
 tests/perl                            Test suite for Perl scripts (Directory)
 tests/perl/minimum-version.t.in       Tests for not too-new features of Perl

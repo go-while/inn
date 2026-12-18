@@ -737,6 +737,49 @@ index_unlink(struct group_index *index, const char *group)
 
 
 /*
+**  Without mmap, the group entries are a copy read when the index was opened
+**  or last grew, so another process may since have changed the data of a
+**  group.  Reread one entry from group.index and copy its article numbers,
+**  count, flag and index inode into that copy, leaving the hash chain links
+**  alone.  Returns false if the entry cannot be read or no longer belongs to
+**  the same group.  Does nothing for a mapped index.
+*/
+static bool
+index_refresh_entry(struct group_index *index, struct group_entry *entry)
+{
+    struct group_entry current;
+    off_t offset;
+    ssize_t status;
+
+    if (index->writable || innconf->tradindexedmmap)
+        return true;
+    offset = (off_t) entry_loc(index, entry) * (off_t) sizeof(current)
+             + (off_t) sizeof(struct group_header);
+    do {
+        status = pread(index->fd, &current, sizeof(current), offset);
+    } while (status < 0 && errno == EINTR);
+    if (status < 0) {
+        syswarn("tradindexed: cannot read group entry from %s", index->path);
+        return false;
+    }
+    if ((size_t) status != sizeof(current)) {
+        warn("tradindexed: short read of group entry from %s", index->path);
+        return false;
+    }
+    if (current.deleted != 0
+        || memcmp(&current.hash, &entry->hash, sizeof(current.hash)) != 0)
+        return false;
+    entry->high = current.high;
+    entry->low = current.low;
+    entry->base = current.base;
+    entry->count = current.count;
+    entry->flag = current.flag;
+    entry->indexinode = current.indexinode;
+    return true;
+}
+
+
+/*
 **  Return the information stored about a given group in the group index.
 */
 struct group_entry *
@@ -751,6 +794,8 @@ tdx_index_entry(struct group_index *index, const char *group)
     entry = index->entries + loc;
     if (innconf->tradindexedmmap && innconf->nfsreader)
         inn_msync_page(entry, sizeof *entry, MS_INVALIDATE);
+    else if (!index_refresh_entry(index, entry))
+        return NULL;
     return entry;
 }
 
@@ -885,11 +930,12 @@ tdx_index_close(struct group_index *index)
 **  be in this file because we have to lock the group and retry if the inode
 **  of the opened index file doesn't match the one recorded in the group index
 **  file.  Optionally take a pointer to the group index entry if the caller
-**  has already gone to the work of finding it.
+**  has already gone to the work of finding it.  If locked is true, the
+**  caller already holds the group lock.
 */
-struct group_data *
-tdx_data_open(struct group_index *index, const char *group,
-              struct group_entry *entry)
+static struct group_data *
+data_open(struct group_index *index, const char *group,
+          struct group_entry *entry, bool locked)
 {
     struct group_data *data;
     ARTNUM high, base;
@@ -911,29 +957,63 @@ tdx_data_open(struct group_index *index, const char *group,
 
        This code is very sensitive to order and parallelism.  See the comment
        at the beginning of this file for methodology. */
-    if (!tdx_data_open_files(data))
+    if (!tdx_data_open_files(data) || !index_refresh_entry(index, entry))
         goto fail;
     high = entry->high;
     base = entry->base;
     if (entry->indexinode != data->indexinode) {
-        index_lock_group(index->fd, offset, INN_LOCK_READ);
-        if (!tdx_data_open_files(data)) {
-            index_lock_group(index->fd, offset, INN_LOCK_UNLOCK);
+        if (!locked)
+            index_lock_group(index->fd, offset, INN_LOCK_READ);
+        if (!index_refresh_entry(index, entry)
+            || !tdx_data_open_files(data)) {
+            if (!locked)
+                index_lock_group(index->fd, offset, INN_LOCK_UNLOCK);
             goto fail;
         }
         if (entry->indexinode != data->indexinode)
             warn("tradindexed: index inode mismatch for %s", group);
         high = entry->high;
         base = entry->base;
-        index_lock_group(index->fd, offset, INN_LOCK_UNLOCK);
+        if (!locked)
+            index_lock_group(index->fd, offset, INN_LOCK_UNLOCK);
     }
     data->high = high;
     data->base = base;
+    data->entryinode = entry->indexinode;
     return data;
 
 fail:
     tdx_data_close(data);
     return NULL;
+}
+
+
+struct group_data *
+tdx_data_open(struct group_index *index, const char *group,
+              struct group_entry *entry)
+{
+    return data_open(index, group, entry, false);
+}
+
+
+struct group_data *
+tdx_data_open_locked(struct group_index *index, const char *group,
+                     struct group_entry *entry)
+{
+    return data_open(index, group, entry, true);
+}
+
+
+/*
+**  Lock or unlock the group entry.  Readers use it to replace cached data
+**  files while no writer is replacing them, opening them with
+**  tdx_data_open_locked.
+*/
+bool
+tdx_index_lock_entry(struct group_index *index, struct group_entry *entry,
+                     enum inn_locktype type)
+{
+    return index_lock_group(index->fd, entry - index->entries, type);
 }
 
 

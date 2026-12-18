@@ -273,6 +273,21 @@ logged through syslog.  With its default settings, B<rsyslog> wrote a
 literal C<#012> at the end of these lines.  The scripts use the new
 INN::Utils::Syslog Perl module for that.
 
+=item *
+
+Readers of tradindexed overview data like B<nnrpd> now reopen the files
+of a newsgroup they keep open once B<expireover>, a repack, or the first
+article of an empty newsgroup changed the index file or the first article
+number stored in it.  A long session previously could miss new articles
+in such a newsgroup.  When I<tradindexedmmap> is set to false in F<inn.conf>,
+readers also reread the entry of a newsgroup from F<group.index> each
+time they look it up, which costs a few small reads per lookup, for
+instance for each newsgroup in C<LIST COUNTS>.  They previously kept the
+entries read when they opened the overview, so a long session reported
+old article counts, or served the wrong article and overview data after
+the first article number of a newsgroup changed.  Over NFS, caching on
+the reader can still delay these updates.
+
 =back
 
 =head1 Upgrading to 2.7.5

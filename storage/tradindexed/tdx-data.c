@@ -231,6 +231,7 @@ tdx_data_new(const char *group, bool writable)
     data->indexlen = 0;
     data->datalen = 0;
     data->indexinode = 0;
+    data->entryinode = 0;
     data->refcount = 0;
 
     return data;
