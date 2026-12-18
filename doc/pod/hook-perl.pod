@@ -530,6 +530,21 @@ are to be returned to a C program and must be quoted strings.  For
 values containing one or more spaces, it is not necessary to include
 extra quotes inside the string.
 
+B<nnrpd> calls access() only after an auth group has resolved or
+authenticated a user.  To choose groups by client host, access() can
+use C<$attributes{hostname}> instead of the domain in the username.
+The hostname can be a numeric address if the name lookup failed or
+B<nnrpd> was started with B<-n>.
+
+For AUTHINFO USER/PASS, configure an authenticator available on the
+connection in a matching auth group in readers.conf(5).  To require
+authentication, ensure no matching auth group supplies a default user
+or resolves the client to a user.  Without a dynamic authorization
+hook, B<nnrpd> responds to GROUP with code 480 if authentication is
+available and no access group lets the unauthenticated client read.
+The access() function returns access parameters.  B<nnrpd> sends the
+response code.
+
 While you may include the users: parameter in a dynamically generated
 access group, some care should be taken (unless your pattern is just
 * which is equivalent to leaving the parameter out).  The group created
