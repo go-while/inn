@@ -57,6 +57,7 @@ static const struct test_date test_dates[] = {
                                                 1085724692UL},
     {"Fri, 28 May 04 11:01:32 +0100",           1085738492UL},
     {"Fri, 28 May 104 11:01:32 +0100",          1085738492UL},
+    {"26 May 2004 15:27:15 E (military)",   1085585235UL},
     {"28 May 99 11:01:32 D",                    927889292UL }
 };
 /* clang-format on */
@@ -69,13 +70,24 @@ static const struct test_date test_dates_lax[] = {
     {"1 Jun 2004 06:02:22 GMT+0000",            1086069742UL},
     {"1 Jun 2004 06:02:22 GMT+0100",            1086066142UL},
     {"Wed, 2 Jun 2004 01:40:16 GMT+2",          1086133216UL},
+    {"Wed, 2 Jun 2004 01:40:16 GMT+2 (MEST)",   1086133216UL},
+    {"Wed, 2 Jun 2004 01:40:16 -05 (EST)",      1086158416UL},
+    {"Wed, 2 Jun 2004 01:40:16 -05 ",           1086158416UL},
+    {"Wed, 2 Jun 2004 01:40:16 -05",            1086158416UL},
     {"Mon, 17 May 2004 18:32:06 +02120 (MEST)", 1084741926UL},
     {"8 Feb 98 00:49:48 -500",                  886916988UL },
     {"Tue, 25 May 2004 22:14:23 BST",           1085519663UL},
     {"Tue, 23 Feb 1993 13:40:33 EET",           730467633UL },
+    {"Fri, 21 May 2004 12:36:08 NDT",           1085151968UL},
+    {"Fri, 23 Jan 2004 12:36:08 NST",           1074873968UL},
+    {"Fri, 21 May 2004 12:36:08 NZST",          1085099768UL},
+    {"Fri, 23 Jan 2004 12:36:08 NZDT",          1074814568UL},
     {"21 Apr 1998 15:42:04",                    893198524UL },
     {"Sat, 22 May 2004 23:41:27 -0700 EST",     1085287287UL},
-    {"21 Apr 1998 15:42:04 and other bits",     893173324UL }
+    {"21 Apr 1998 15:42:04 and other bits",     893173324UL },
+    {"21 Apr 1998 15:42:04 GM",                 893173324UL },
+    {"1 Jul 1988 12:00:00 KDT",                 583725600UL },
+    {"1 Jul 1988 12:00:00 KST",                 583729200UL }
 };
 
 static void
@@ -169,7 +181,7 @@ main(void)
     char LosAngeles[] = "TZ=America/Los_Angeles";
     char StJohns[] = "TZ=America/St_Johns";
 
-    test_init(44 + ARRAY_SIZE(test_times) * 3 + 3 + ARRAY_SIZE(test_dates) * 2
+    test_init(46 + ARRAY_SIZE(test_times) * 3 + 3 + ARRAY_SIZE(test_dates) * 2
               + ARRAY_SIZE(test_dates_lax) * 2);
 
     now = time(NULL);
@@ -282,7 +294,17 @@ main(void)
     result = parsedate_nntp("001029", "015959", true);
     ok(44, result == 972809999UL || result == 972813599UL);
 
-    n = 45;
+    now = (time_t) INTMAX_MAX;
+    if (gmtime(&now) == NULL)
+        ok(45, !makedate(now, false, buff, sizeof(buff)));
+    else
+        skip(45, "gmtime accepts the largest time_t value");
+    if (localtime(&now) == NULL)
+        ok(46, !makedate(now, true, buff, sizeof(buff)));
+    else
+        skip(46, "localtime accepts the largest time_t value");
+
+    n = 47;
     for (i = 0; i < ARRAY_SIZE(test_times); i++)
         check_nntp(&n, test_times[i]);
     check_nntp(&n, time(NULL));
