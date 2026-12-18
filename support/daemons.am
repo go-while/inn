@@ -1,6 +1,6 @@
 ##  The news server, reader and feeder.
 
-innd_common_sources = innd/art.c innd/cc.c innd/icd.c innd/keywords.c \
+innd_common_sources = innd/art.c innd/cc.c innd/globals.c innd/icd.c innd/keywords.c \
     innd/lc.c innd/newsfeeds.c innd/ng.c innd/perl.c innd/proc.c \
     innd/python.c innd/rc.c innd/site.c innd/status.c innd/util.c innd/wip.c
 innd_sources = $(innd_common_sources) innd/chan.c innd/nc.c

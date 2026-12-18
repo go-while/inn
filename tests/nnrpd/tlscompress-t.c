@@ -19,13 +19,13 @@
 
 #include "tap/basic.h"
 
-/* Define the nnrpd globals declared with EXTERN here. */
-#if defined(__llvm__) || defined(__clang__)
-#    pragma GCC diagnostic ignored "-Wmissing-variable-declarations"
-#endif
-#define MAINLINE 1
 #include "../../nnrpd/nnrpd.h"
 #include "../../nnrpd/tls.h"
+
+/* Shared reader state used by line.c and this test. */
+struct client Client;
+ACCESSGROUP *PERMaccessconf;
+struct line NNTPline;
 
 /* Globals defined in other nnrpd files. */
 #if defined(HAVE_OPENSSL) || defined(HAVE_SASL)
