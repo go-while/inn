@@ -746,6 +746,14 @@ closed, so each connection of a peer, and each article posted through
 B<nnrpd>, could leak memory up to the size of the header fields of an
 article.
 
+=item *
+
+The time B<nnrpd> waits for output from the external programs given in the
+I<res> and I<auth> parameters of auth groups in F<readers.conf> before
+killing them, so far hard-coded to five seconds, can now be set with the new
+I<program_timeout> parameter of auth groups, to a number of seconds between
+1 and 86400.
+
 =back
 
 =head1 Changes in 2.7.4 (2026-06-22)
