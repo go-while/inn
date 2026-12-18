@@ -18,11 +18,13 @@ NNTPsendarticle(char *p, FILE *F, bool Terminate)
         if ((next = strchr(p, '\n')) != NULL)
             *next++ = '\0';
 
-        /* Write line. */
-        if (*p == '.' && putc('.', F) == EOF)
+        /* Write line.  On error, give the caller its text back intact. */
+        if ((*p == '.' && putc('.', F) == EOF)
+            || fprintf(F, "%s\r\n", p) == EOF) {
+            if (next != NULL)
+                next[-1] = '\n';
             return -1;
-        if (fprintf(F, "%s\r\n", p) == EOF)
-            return -1;
+        }
 
         /* Done? */
         if (next == NULL)

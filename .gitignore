@@ -311,6 +311,7 @@
 /tests/lib/readin.t
 /tests/lib/reallocarray.t
 /tests/lib/reservedfd.t
+/tests/lib/sendarticle.t
 /tests/lib/setenv.t
 /tests/lib/setproctitle.t
 /tests/lib/snprintf.t

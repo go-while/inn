@@ -1113,6 +1113,7 @@ tests/lib/qio-t.c                     Tests for lib/qio.c
 tests/lib/readin-t.c                  Tests for lib/readin.c
 tests/lib/reallocarray-t.c            Tests for lib/reallocarray.c
 tests/lib/reservedfd-t.c              Tests for reserved file descriptors
+tests/lib/sendarticle-t.c             Tests for lib/sendarticle.c
 tests/lib/setenv-t.c                  Tests for lib/setenv.c
 tests/lib/setproctitle-t.c            Tests for the argv-based setproctitle replacement
 tests/lib/snprintf-t.c                Tests for lib/snprintf.c

@@ -273,6 +273,13 @@ logged through syslog.  With its default settings, B<rsyslog> wrote a
 literal C<#012> at the end of these lines.  The scripts use the new
 INN::Utils::Syslog Perl module for that.
 
+=item *
+
+When the connection to B<innd> broke while B<nnrpd> was sending a posted
+article, B<nnrpd> could spool the article truncated at the line it was
+writing, for later processing by B<rnews> B<-U>.  B<nnrpd> now spools the
+complete article.
+
 =back
 
 =head1 Upgrading to 2.7.5

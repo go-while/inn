@@ -91,6 +91,7 @@ lib/qio
 lib/readin
 lib/reallocarray
 lib/reservedfd
+lib/sendarticle
 lib/setenv
 lib/setproctitle
 lib/snprintf
