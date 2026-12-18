@@ -94,6 +94,12 @@ L</Upgrading from 2.6 to 2.7> as well.
 
 =item *
 
+B<rnews> now preserves a deferred article when reading from a pipe
+or an unpacker, including compressed batches.  Previously, it could
+silently lose the article because it could not rewind the input.
+
+=item *
+
 The B<-o> flag of B<innfeed>, which limits the amount of article data
 kept in memory, now works.  Previously, B<innfeed> always stopped at
 startup with an assertion failure when it was given.  Its value must

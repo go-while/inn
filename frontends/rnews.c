@@ -32,6 +32,13 @@ typedef struct _HEADER {
 } HEADER;
 
 
+/* The article being offered when a batch has to be retried. */
+struct deferred {
+    const char *data;
+    size_t length;
+    bool counted;
+};
+
 static bool additionalUnpackers = true;
 static bool backupBad = false;
 static bool logDuplicates = false;
@@ -359,7 +366,7 @@ Process(char *article, size_t artlen)
 **  Read the rest of the input as an article.
 */
 static bool
-ReadRemainder(int fd, char first, char second)
+ReadRemainder(int fd, char first, char second, struct deferred *retry)
 {
     char *article;
     char *p;
@@ -412,7 +419,13 @@ ReadRemainder(int fd, char first, char second)
     article[used] = '\0';
 
     ok = Process(article, used);
-    free(article);
+    if (!ok && retry != NULL) {
+        /* Keep the buffer until Spool exits. */
+        retry->data = article;
+        retry->length = used;
+    } else {
+        free(article);
+    }
     return ok;
 }
 
@@ -421,7 +434,7 @@ ReadRemainder(int fd, char first, char second)
 **  Read an article from the input stream that is artsize bytes long.
 */
 static bool
-ReadBytecount(int fd, int artsize)
+ReadBytecount(int fd, int artsize, struct deferred *retry)
 {
     static char *article;
     static int oldsize;
@@ -457,7 +470,14 @@ ReadBytecount(int fd, int artsize)
     }
     *p = '\0';
 
-    return Process(article, artsize);
+    if (Process(article, artsize))
+        return true;
+    if (retry != NULL) {
+        retry->data = article;
+        retry->length = artsize;
+        retry->counted = true;
+    }
+    return false;
 }
 
 
@@ -490,7 +510,7 @@ ReadLine(char *p, int size, int fd)
 **  Unpack a single batch.
 */
 static bool
-UnpackOne(int *fdp, size_t *countp)
+UnpackOne(int *fdp, size_t *countp, struct deferred *retry)
 {
     char path[(SMBUF * 2) + 1];
     char *p;
@@ -518,7 +538,7 @@ UnpackOne(int *fdp, size_t *countp)
         else if (buff[0] != '#')
             /* Not a batch file.  If we already got one count, the batch
              * is corrupted, else read rest of input as an article. */
-            return HadCount ? false : ReadRemainder(*fdp, buff[0], '\0');
+            return !HadCount && ReadRemainder(*fdp, buff[0], '\0', retry);
 
         /* Get the second character. */
         if ((i = read(*fdp, &buff[1], 1)) < 0) {
@@ -544,7 +564,7 @@ UnpackOne(int *fdp, size_t *countp)
             continue;
         }
         if (buff[1] != '!')
-            return HadCount ? false : ReadRemainder(*fdp, buff[0], buff[1]);
+            return !HadCount && ReadRemainder(*fdp, buff[0], buff[1], retry);
 
         /* Some kind of batch -- get the command. */
         if (!ReadLine(&buff[2], (int) (sizeof buff - 3), *fdp))
@@ -557,7 +577,7 @@ UnpackOne(int *fdp, size_t *countp)
                 return false;
             }
             HadCount = true;
-            if (ReadBytecount(*fdp, artsize))
+            if (ReadBytecount(*fdp, artsize, retry))
                 continue;
             return false;
         }
@@ -682,7 +702,7 @@ Unspool(void)
             strlcpy(hostname, InputFile, i + 1);
             UUCPHost = hostname;
         }
-        ok = UnpackOne(&fd, &i);
+        ok = UnpackOne(&fd, &i, NULL);
         WaitForChildren(i);
         UUCPHost = uuhost;
 
@@ -704,13 +724,27 @@ Unspool(void)
 }
 
 
+/* A partial batch under a temporary name would never be retried. */
+__attribute__((__noreturn__)) static void
+SpoolError(int fd, const char *path, const char *what)
+{
+    int oerrno = errno;
+
+    close(fd);
+    if (unlink(path) < 0)
+        syswarn("cannot unlink %s", path);
+    errno = oerrno;
+    sysdie("cannot write %s to %s", what, path);
+}
+
+
 /*
 **  Can't connect to the server, so spool our input.  There isn't much
 **  we can do if this routine fails, unfortunately.  Perhaps try to use
 **  an alternate filesystem?
 */
 __attribute__((__noreturn__)) static void
-Spool(int fd, int mode)
+Spool(int fd, int mode, const struct deferred *retry)
 {
     int spfd;
     int i;
@@ -730,7 +764,21 @@ Spool(int fd, int mode)
     if (fchmod(spfd, BATCHFILE_MODE) < 0)
         sysdie("cannot chmod temporary batch file %s", tmpspool);
 
-    /* Read until we there is nothing left. */
+    /* A pipe cannot be rewound.  Put the deferred article before the
+       unread part of the batch, preserving the byte-count framing. */
+    if (retry != NULL && retry->data != NULL) {
+        if (retry->counted) {
+            int len = snprintf(buff, sizeof(buff), "#! rnews %lu\n",
+                               (unsigned long) retry->length);
+
+            if (xwrite(spfd, buff, len) < 0)
+                SpoolError(spfd, tmpspool, "batch header");
+        }
+        if (xwrite(spfd, retry->data, retry->length) < 0)
+            SpoolError(spfd, tmpspool, "deferred article");
+    }
+
+    /* Copy the remaining input. */
     for (status = 0, count = 0; (i = read(fd, buff, sizeof buff)) != 0;) {
         /* Break out on error. */
         if (i < 0) {
@@ -814,7 +862,7 @@ CantConnect(char *buff, int mode, int fd)
     else
         syswarn("cant open_remote");
     if (mode != 'U')
-        Spool(fd, mode);
+        Spool(fd, mode, NULL);
     exit(1);
 }
 
@@ -969,9 +1017,12 @@ main(int ac, char *av[])
     if (mode == 'U')
         Unspool();
     else {
-        if (!UnpackOne(&fd, &count)) {
-            lseek(fd, 0, 0);
-            Spool(fd, mode);
+        struct deferred retry = {0};
+
+        if (!UnpackOne(&fd, &count, &retry)) {
+            if (lseek(fd, 0, SEEK_SET) == 0)
+                retry.data = NULL;
+            Spool(fd, mode, &retry);
         }
         close(fd);
         WaitForChildren(count);

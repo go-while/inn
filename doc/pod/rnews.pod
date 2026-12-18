@@ -26,6 +26,13 @@ otherwise to the server set via I<nnrpdposthost> in F<inn.conf>,
 otherwise to the local server at C<127.0.0.1>, and finally to the server
 set via I<server> in F<inn.conf>.
 
+If the server defers an article, B<rnews> normally rewinds and spools
+the entire input file.  Articles already accepted may therefore be
+offered again.  When the stream cannot be rewound, as with a pipe or
+the output of an unpacker, B<rnews> spools the deferred article followed
+by the unread data.  B<-N> disables spooling.  With B<-U>, the original
+spool file is retained for another attempt.
+
 When sent over UUCP, Usenet articles are typically collected in a single
 batch to reduce the UUCP overhead.  Batches can also be compressed to
 reduce communication time.  If the input to B<rnews> does not begin with
