@@ -833,6 +833,10 @@ get_active(char *host, int hostid, int *len, struct grp *grp, int *errs)
         cur->outlow = NULL;
         cur->outtype = NULL;
 
+        /* Skipping a truncated entry could schedule a local removal. */
+        if (memchr(line, '\0', QIOlength(qp)) != NULL)
+            die("embedded NUL in line %d from %s", cnt + 1, host);
+
         /* obtain a copy of the current line */
         cur->name = xstrdup(line);
 
