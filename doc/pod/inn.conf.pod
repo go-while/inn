@@ -1532,13 +1532,16 @@ the OpenSSL library INN has been built with, supports that feature.
 
 =item I<tlseccurve>
 
-The name of the elliptic curve to use for ephemeral key exchanges.
-To see the list of curves supported by OpenSSL, use C<openssl ecparam
--list_curves>.
+The list of supported groups for TLS key exchange, passed by B<nnrpd>
+to OpenSSL's SSL_CTX_set1_groups_list(3).  Despite the name of this
+parameter, the list can include groups other than elliptic curves.
+The available groups and list syntax depend on the OpenSSL version
+and configuration.
 
-The default is unset, which means an appropriate curve is auto-selected.
-
-This option is only effective if your OpenSSL version has ECDH support.
+The default is unset, which leaves the OpenSSL group list unchanged.
+An explicit list can exclude groups that OpenSSL would otherwise
+offer.  If OpenSSL rejects the list, B<nnrpd> logs the error and
+continues.
 
 =item I<tlspreferserverciphers>
 
