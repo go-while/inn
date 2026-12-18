@@ -3,7 +3,7 @@
 **
 **  In order to expire on a per-newsgroup (instead of per-storage-class)
 **  basis, one has to use overview-driven expiration.  This contains all of
-**  the code to do that.  It provides OVgroupbasedexpire and OVhisthasmsgid
+**  the code to do that.  It provides OVgroupbasedexpire and OVarticleexists
 **  for the use of various overview methods.
 **
 **  Written by Katsuhiro Kondou in 1999.
@@ -18,7 +18,6 @@
 #include <ctype.h>
 #include <errno.h>
 
-#include "inn/bloom.h"
 #include "inn/innconf.h"
 #include "inn/libinn.h"
 #include "inn/messages.h"
@@ -34,9 +33,6 @@ enum KRP {
     Remove,
     Poison
 };
-
-/* Bloom filter token cache for fast OVhisthasmsgid lookups. */
-struct bloom_filter *OVtokencache = NULL;
 
 /* Statistics */
 long EXPprocessed;
@@ -633,29 +629,42 @@ ARTreadschema(void)
 **  since we might be reusing the line later.
 */
 static char *
-OVERGetHeader(const char *p, int field)
+OVERGetHeader(const char *p, int len, int field)
 {
     static char *buff;
     static int buffsize;
     int i;
     ARTOVERFIELD *fp;
+    const char *end;
     const char *next;
 
+    if (p == NULL || len <= 0 || field < 0)
+        return NULL;
+    end = p + len;
     fp = &ARTfields[field];
 
     /* Skip leading headers. */
-    for (; field-- >= 0 && *p; p++)
-        if ((p = strchr(p, '\t')) == NULL)
+    for (i = 0; i <= field; i++) {
+        p = memchr(p, '\t', end - p);
+        if (p == NULL)
             return NULL;
-    if (*p == '\0')
+        p++;
+    }
+    if (p >= end)
         return NULL;
 
-    if (fp->HasHeader)
+    if (fp->HasHeader) {
+        if ((size_t) (end - p) < (size_t) fp->Length + 2)
+            return NULL;
         p += fp->Length + 2;
+    }
 
     if (fp->NeedsHeader) { /* find an exact match */
-        while (strncmp(fp->Header, p, fp->Length) != 0) {
-            if ((p = strchr(p, '\t')) == NULL)
+        while ((size_t) (end - p) < (size_t) fp->Length + 2
+               || memcmp(fp->Header, p, fp->Length) != 0
+               || p[fp->Length] != ':') {
+            p = memchr(p, '\t', end - p);
+            if (p == NULL)
                 return NULL;
             p++;
         }
@@ -663,11 +672,10 @@ OVERGetHeader(const char *p, int field)
     }
 
     /* Figure out length; get space. */
-    if ((next = strpbrk(p, "\n\r\t")) != NULL) {
-        i = next - p;
-    } else {
-        i = strlen(p);
-    }
+    for (next = p;
+         next < end && *next != '\n' && *next != '\r' && *next != '\t'; next++)
+        ;
+    i = next - p;
     if (buffsize == 0) {
         buffsize = i;
         buff = xmalloc(buffsize + 1);
@@ -739,8 +747,8 @@ OVfindheaderindex(void)
 **  spool.  Returns true if article should be purged, or return false.
 */
 bool
-OVgroupbasedexpire(TOKEN token, const char *group, const char *data,
-                   int len UNUSED, time_t arrived, time_t expires)
+OVgroupbasedexpire(TOKEN token, const char *group, const char *data, int len,
+                   time_t arrived, time_t expires)
 {
     static char *Group = NULL;
     char *p;
@@ -763,7 +771,7 @@ OVgroupbasedexpire(TOKEN token, const char *group, const char *data,
     }
 
     if (OVusepost) {
-        if ((p = OVERGetHeader(data, Dateindex)) == NULL) {
+        if ((p = OVERGetHeader(data, len, Dateindex)) == NULL) {
             EXPoverindexdrop++;
             return true;
         }
@@ -775,7 +783,7 @@ OVgroupbasedexpire(TOKEN token, const char *group, const char *data,
     } else {
         when = arrived;
     }
-    if ((Xref = OVERGetHeader(data, Xrefindex)) == NULL) {
+    if ((Xref = OVERGetHeader(data, len, Xrefindex)) == NULL) {
         if (Group != NULL) {
             free(Group);
         }
@@ -855,31 +863,30 @@ OVgroupbasedexpire(TOKEN token, const char *group, const char *data,
     return false;
 }
 
+/*
+**  Check the spool directly unless the storage method says that a stat is
+**  expensive and the caller provided a cheaper check by Message-ID.
+*/
 bool
-OVhisthasmsgid(struct history *h, const char *data)
+OVarticleexists(const struct overview_lookup *lookup, TOKEN token,
+                const char *data, int len)
 {
-    char *p;
+    const char *message_id;
 
-    if (!ReadOverviewfmt) {
+    if (lookup->statall || lookup->has_token == NULL
+        || !SMprobe(EXPENSIVESTAT, &token, NULL)) {
+        ARTHANDLE *article = SMretrieve(token, RETR_STAT);
+
+        if (article == NULL)
+            return false;
+        SMfreearticle(article);
+        return true;
+    }
+
+    if (!ReadOverviewfmt)
         OVfindheaderindex();
-    }
-    if ((p = OVERGetHeader(data, Messageidindex)) == NULL)
-        return false;
-
-    /* Fast path: if article is in the Bloom filter, it (probably) exists.
-     * Bloom hits skip the slow history lookup.  Bloom misses fall through
-     * to HISlookup to handle articles added after the filter was built.
-     * False positives (Bloom says "yes" for an expired article) are benign:
-     * the orphaned overview entry is cleaned up on the next run. */
-    if (OVtokencache) {
-        HASH hash = HashMessageID(p);
-        if (bloom_check(OVtokencache, &hash))
-            return true;
-    }
-
-    /* Slow path: per-article history lookup (original behavior).
-     * Only reached for Bloom misses or when no Bloom filter is loaded. */
-    return HISlookup(h, p, NULL, NULL, NULL, NULL);
+    message_id = OVERGetHeader(data, len, Messageidindex);
+    return message_id != NULL && lookup->has_token(lookup->cookie, message_id);
 }
 
 void
