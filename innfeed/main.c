@@ -58,13 +58,6 @@ bool useMMap = true; /* Even if !HAVE_MMAP.  Only used when innfeed is given
                       * which is a fairly rare use case. */
 void (*gPrintInfo)(void);
 char *dflTapeDir;
-/* these are used by imapfeed */
-char *deliver_username = NULL;
-char *deliver_authname = NULL;
-char *deliver_password = NULL;
-char *deliver_realm = NULL;
-const char *deliver_rcpt_to = "+%s";
-char *deliver_to_header = NULL;
 
 /* privates */
 static char *logFile;
@@ -99,6 +92,13 @@ static char *lopt = NULL;
 static bool eopt = false;
 static int elimit = 0;
 
+/*
+**  The hostaddr test renames main.  -Wmissing-prototypes exempts only main.
+*/
+#ifdef main
+int main(int argc, char **argv);
+#endif
+
 int
 main(int argc, char **argv)
 {
@@ -112,9 +112,12 @@ main(int argc, char **argv)
     char dateString[30];
     char *copt = NULL;
     char *debugFile;
+    char *end;
+    unsigned long maxBytes = 0;
     bool checkConfig = false;
     bool val;
 
+    umask(NEWSUMASK);
     timeToString(now, dateString, sizeof(dateString));
 
     message_program_name = strrchr(argv[0], '/');
@@ -190,7 +193,13 @@ main(int argc, char **argv)
             break;
 
         case 'o':
-            artSetMaxBytesInUse(atoi(optarg));
+            errno = 0;
+            maxBytes = strtoul(optarg, &end, 10);
+            if (!isdigit((unsigned char) *optarg) || *end != '\0' || errno != 0
+                || maxBytes == 0 || (unsigned int) maxBytes != maxBytes) {
+                fprintf(stderr, "Illegal value for -o option\n");
+                usage(1);
+            }
             break;
 
         case 'p':
@@ -225,6 +234,9 @@ main(int argc, char **argv)
             usage(1);
         }
     }
+
+    if (maxBytes > 0)
+        artSetMaxBytesInUse((unsigned int) maxBytes);
 
     argc -= optind;
     argv += optind;
@@ -783,37 +795,6 @@ mainConfigLoadCbk(void *data)
     if (getString(topScope, "log-time-format", &p, NO_INHERIT)) {
         free(timeToStringFormat);
         timeToStringFormat = p;
-    }
-
-    /* For imap/lmtp delivering */
-    if (getString(topScope, "deliver-username", &p, NO_INHERIT)) {
-        deliver_username = p;
-        /* don't need to free */
-    }
-
-    if (getString(topScope, "deliver-authname", &p, NO_INHERIT)) {
-        deliver_authname = p;
-        /* don't need to free */
-    }
-
-    if (getString(topScope, "deliver-password", &p, NO_INHERIT)) {
-        deliver_password = p;
-        /* don't need to free */
-    }
-
-    if (getString(topScope, "deliver-realm", &p, NO_INHERIT)) {
-        deliver_realm = p;
-        /* don't need to free */
-    }
-
-    if (getString(topScope, "deliver-rcpt-to", &p, NO_INHERIT)) {
-        deliver_rcpt_to = p;
-        /* don't need to free */
-    }
-
-    if (getString(topScope, "deliver-to-header", &p, NO_INHERIT)) {
-        deliver_to_header = p;
-        /* don't need to free */
     }
 
     return 1;
