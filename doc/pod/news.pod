@@ -40,14 +40,96 @@ based on SQLite.  See hissqlite(5) and hissqlite-convert(8) for more
 information, notably on how to migrate from an existing hisv6 history
 database.
 
+=item *
+
+B<expireover> now requires a readable history database even at sites
+using only CNFS, timecaf or trash, where it checks the spool directly
+for every article.  To run B<expireover> without opening history, use
+B<-s> or pass B<expireoverflags=-s> to B<news.daily>.  B<news.daily>
+continues if B<expireover> fails, so check the daily report for errors.
+
+=item *
+
+Programs using B<OVexpiregroup> or B<overview_expire> must replace the
+history handle with a callback and its argument, or pass NULL to check
+the spool directly.  See libinnstorage(3) for an example.  The
+C<OVTOKENCACHE> control has been removed.  B<expireover> now manages
+its own Bloom filter.
+
+B<overview_expire> now honors the I<statall> member of
+C<struct overview_expire>.  Set it to true to check the spool for every
+article.  The C<OVSTATALL> control now affects only B<OVexpiregroup>.
+
+Programs that relied on F<inn/ov.h> to include F<inn/history.h> must
+now include F<inn/history.h> explicitly.
+
 =back
 
-If you are upgrading from a version prior to S<INN 2.7>, see also
-L<Upgrading from 2.6 to 2.7>.
+If you are upgrading from S<INN 2.7.4> or earlier, see also
+L</Upgrading to 2.7.5>.  For versions prior to S<INN 2.7>, see
+L</Upgrading from 2.6 to 2.7> as well.
 
 =head1 Changes in 2.8.0 (not yet released)
 
 =over 2
+
+=item *
+
+The B<-o> flag of B<innfeed>, which limits the amount of article data
+kept in memory, now works.  Previously, B<innfeed> always stopped at
+startup with an assertion failure when it was given.  Its value must
+be a positive integer.
+
+=item *
+
+B<expireover> now stops if it cannot open the history database.
+Previously, it could remove overview entries for articles still in
+the spool when using a storage method such as tradspool or timehash.
+With B<-s>, B<expireover> checks the spool directly and no longer
+opens the history database.
+
+=item *
+
+With I<overcachesize> set to C<0>, B<tradindexed> now closes group
+files after each operation or when a search ends.  Previously, writers
+could run out of file descriptors when caching was disabled.
+
+=item *
+
+The C<tradindexed> overview cache now tracks the order in which groups
+are used, even when several groups are accessed in the same second.
+When the cache is full, this can reduce how often B<innd> and
+B<overchan> reopen overview files for busy groups.
+
+=item *
+
+B<innd> now unfolds header fields when writing single-line items to feeds
+configured in F<newsfeeds>.  Folded Newsgroups, Distribution, Path and Xref
+header fields could previously split a feed record across multiple lines.
+B<innd> also prevents bare CR and LF characters from creating extra feed
+records or extra lines in the news log.  Article parsing, acceptance and
+storage are unchanged.
+
+=item *
+
+B<innd> now allocates the last channel table entry when the process file
+descriptor limit is C<FD_SETSIZE> or higher.  Previously, the highest
+descriptor supported by select(2) could address one entry beyond the
+table.  B<innd> preserves higher inherited limits for ordinary files and
+child processes.  On builds with a large descriptor range, it enforces
+the channel table's memory cap when accepting connections.
+
+If B<innd> cannot reopen a buffered batch file, it keeps the queued
+records and retries after another buffer's worth of data or on an
+explicit flush.  Repeated I/O errors can cause B<innd> to throttle.
+See the B<I> flag in newsfeeds(5).
+
+The B<tradindexed> overview cache now uses at most half the process
+descriptor limit.  In B<innd> it also uses at most half the descriptors
+available to select(2).  Previously, a large I<overcachesize> could leave
+too few descriptors to open the next group's overview files or to accept
+new connections.  The channel table allocation reserves room for the
+configured cache without lowering a large inherited descriptor limit.
 
 =item *
 
@@ -91,14 +173,6 @@ ovsqlite overview method.
 
 =item *
 
-When SQLite uses WAL mode, B<ovsqlite-server> now commits a transaction after
-250 milliseconds without another modifying request, while retaining the
-existing row and transaction-time limits.  This shortens the delay before
-direct readers see articles on a low-traffic server.  It does not guarantee
-immediate visibility after acceptance, and non-WAL batching is unchanged.
-
-=item *
-
 The use of the I<domain> parameter is now disambiguated:
 
 =over 2
@@ -115,11 +189,31 @@ I<virtualhost> is not set.
 
 =item *
 
+XBATCH transfers now use unique spool file names.  Previously, two batches
+completed in the same second on one connection received successful responses,
+but the second batch replaced the first before it could be processed.
+
+=item *
+
 The LIST OVERVIEW.FMT command now advertises the byte count and line count
 metadata in their preferred format (C<:bytes> and C<:lines>) to news clients
 which have previously sent a CAPABILITIES command.  Other news clients still
 get the legacy C<Bytes:> and C<Lines:> format, as some of them do not support
 the new one.
+
+=item *
+
+On systems with a 32-bit C<long>, B<nnrpd> could log incorrect byte counts
+in C<artstats> and C<overstats> when either total reached S<2 GiB> in one
+session.  B<nnrpd> now uses wider counters for bytes, articles, overview
+commands and overview records.
+
+=item *
+
+B<innd> now rejects an incoming peer when its configured I<identd> check
+fails and I<noreader> is enabled.  Previously, the connection could be
+accepted as a feed with the peer's permissions despite the identity
+mismatch.
 
 =item *
 
@@ -129,26 +223,367 @@ to Roman Donchenko for the code simplification and cleaning.
 
 =item *
 
-More code paths have been hardened against memory-safety failures, in
-addition to the ones already hardened in S<INN 2.7.5>.  This includes
-hexadecimal encoding, the parsing of batch files by B<innxmit>, of commands
-received by the B<innfeed> listener, of Xref header fields by B<overchan>
-and of B<ninpaths> dumps, whitespace trimming in B<actsync> and B<innfeed>,
-the growth of the list of files to remove in B<fastrm>, and the allocation of
-the reader tracking log path in B<nnrpd>.  Size conversions are also better
-checked when reading whole files into memory, when converting articles to wire
-format, and with the tradindexed overview method.  The timecaf storage method
-validates the metadata of CAF files, retries partial writes and no longer
-leaves temporary files behind after a failed creation, and the buffindexed
-overview method validates its F<group.index> file and no longer frees memory
-twice when mapping overview data fails.  Many thanks to Kevin Bowling for the
-patches.
+B<ovsqlite-util -F> now preserves a valid high water mark when repairing
+an unrelated article count or low water mark for the same group.
+
+=back
+
+=head1 Upgrading to 2.7.5
+
+=over 2
+
+=item *
+
+INN can now be built with GNU B<make>, B<bmake>, or OpenBSD B<make>.
+On FreeBSD, NetBSD, and OpenBSD, B<configure> selects the system
+B<make> by default.  To use GNU make there, run C<MAKE=gmake ./configure>
+and use C<gmake> for the build.  A Git checkout requires S<Autoconf 2.69>
+or later and S<Automake 1.16> or later.  Releases and nightly snapshots
+include the generated build files.
+
+=item *
+
+Upgrade to S<Perl 5.8.0> or later before building this release.  Earlier
+versions are no longer accepted at configure time.
+
+=item *
+
+If you use B<auth_krb5>, check that the host key in the default keytab is
+current before upgrading.  A stale host key readable by B<auth_krb5> can
+now cause valid logins to fail, even when C<verify_ap_req_nofail> is
+false.  See auth_krb5(8) for the keytab requirements.
+
+=item *
+
+If INN is built with embedded Python 2 support, upgrade to S<Python 2.5.0>
+or later before building this release.  The minimum Python 3 version remains
+S<3.3.0>.  Python filters for B<innd> that start non-daemon threads must
+arrange for them to finish, for example in C<filter_close>.  B<innd> now
+waits for those threads while finalizing Python and can otherwise remain
+alive indefinitely during shutdown.
+
+=item *
+
+Check named authentication methods inside the auth groups in
+F<readers.conf>.  Each such method must specify C<program:>.  Add the
+missing program or remove the unused method before upgrading, or
+B<nnrpd> will reject the configuration when a reader connects.
+
+=item *
+
+Before upgrading, remove or redirect any F<newsfeeds> entries that run
+B<imapfeed> and any C<Tm> entries that feed them.  Otherwise B<innd>
+will keep trying to restart the missing program.  Leaving a funnel
+without its target prevents B<innd> from starting.  Remove the
+C<deliver-*> parameters from F<innfeed.conf>.  B<innfeed> now ignores
+them and B<inncheck> reports them as invalid.
+
+B<make update> stops before installing anything if B<innupgrade> finds
+an explicit B<imapfeed> command in F<newsfeeds>.  Check variables, shell
+commands and local scripts before upgrading.  B<innupgrade> can miss
+indirect uses and only warns about those it detects.
+
+Even after a warning, B<make update> renames the old binary to
+F<imapfeed.OLD> and removes the F<imapfeed.8> manual page link.  If you
+use B<make install> over an existing installation, remove the old binary
+and link by hand.
+
+=item *
+
+B<pgpverify> 1.32 is now maintained by the
+L<INN project|https://github.com/InterNetNews/inn>.  It creates a private
+directory under I<pathtmp> for each verification when run with INN's
+configuration.  Ensure that I<pathtmp> exists and is writable by each
+account that runs B<pgpverify>, including accounts used to verify control
+messages by hand.  Standalone installations use the temporary directory
+configured in the script and now require the C<File::Temp> module, included
+with Perl since 5.6.1.
+
+=item *
+
+B<innd> once again enforces the I<max-connections> and I<hold-time> parameters
+set in F<incoming.conf>.  Since S<INN 2.5.0>, peers could exceed their
+configured limits, and C<ctlinnd name> reported even their active
+connections as paused.  The sample F<incoming.conf> sets I<max-connections>
+to C<8> for every peer.  With that configuration, B<innd> now refuses a
+peer's ninth simultaneous connection with a 400 response and logs
+C<too many connections from> followed by the label of the peer.  The limit
+applies to each peer block, and is shared by all the hostnames it lists.
+With a positive I<hold-time>, B<innd> greets each extra connection and
+waits for a slot before reading commands.  It closes the connection when
+the hold time expires, even if the server is idle.
+
+This also applies to the peer C<ME> of the sample F<incoming.conf>, which
+lists C<localhost>, C<127.0.0.1> and C<::1>.  Local programs connecting to
+B<innd> over TCP count under it, like B<innxmit>, B<pullnews> or B<suck>
+feeding localhost, B<rnews> when it posts over TCP, and B<nnrpd> when
+I<nnrpdposthost> points to this server.  An B<innd> built without Unix
+domain sockets has an unlimited built-in peer for C<127.0.0.1> that takes
+precedence over C<ME>.  Reader hosts using this server as their
+I<nnrpdposthost> count under their own peer entry; when they are over the
+limit, B<nnrpd> spools the posts it cannot hand over.  A reload of
+F<incoming.conf> only applies the limit to new connections.  If some of your
+peers open more connections, raise I<max-connections> for them, or globally,
+before upgrading.
 
 =back
 
 =head1 Changes in 2.7.5 (not yet released)
 
 =over 2
+
+=item *
+
+B<innfeed>, B<nnrpd>, B<ovsqlite-server>, B<makehistory>, B<makedbz>,
+B<expireover>, B<expirectl>, B<sm>, B<tdx-util> and B<tinyleaf> now apply
+INN's configured umask when invoked directly, rather than relying on a parent
+script to set it.
+
+=item *
+
+B<auth_krb5> now lets the Kerberos library choose a local host principal from
+the default keytab when verifying credentials.  It previously tried to use
+the user's principal as the verification service, which prevented a normal
+host key from being used.  Verification remains optional unless
+C<verify_ap_req_nofail> is enabled in F<krb5.conf>.
+
+=item *
+
+Several argument handling errors in the embedded Perl and Python hooks have
+been fixed.  C<INN::addhist> now passes each supplied argument in the order
+expected by the history API.  C<INN.hashstring> bounds line removal by the
+supplied string and correctly trims trailing whitespace; callers using its
+undocumented line-count argument may therefore obtain different digests.
+Python filters for B<innd> now reject invalid truthy results with a fixed
+reason instead of terminating the server, and B<nnrpd> reports an internal
+error before closing a connection when a hook returns a string that cannot
+be encoded as UTF-8.  Embedded Python 2 support now requires S<Python 2.5.0>
+or later; the minimum Python 3 version remains S<3.3.0>.  B<innd> now
+releases references owned by the embedded interpreter and finalizes Python
+during shutdown.  If C<filter_art>, C<filter_messageid> or C<filter_mode>
+raises an uncaught exception, B<innd> logs it and disables Python filtering.
+As with Perl filters, the article or offer that triggered the exception
+continues through the remaining checks.
+
+=item *
+
+The B<ident> resolver now connects to the correct port when its B<-p> option is
+given a service name instead of a number.  It no longer reads or writes outside
+its buffer when a client's ident server sends an overlong or malformed reply,
+correctly reads responses delivered in pieces, and reports malformed C<USERID>
+responses that omit the operating-system field.  Long malformed responses are
+abbreviated in diagnostics.
+
+=item *
+
+B<imapfeed>, the variant of B<innfeed> that delivered articles via LMTP
+and processed control messages via IMAP, has been removed.  See
+L</Upgrading to 2.7.5>.
+
+=item *
+
+B<innfeed> now keeps track of the allocation underlying a peer's resolved
+addresses.  Removing IPv4 addresses after a successful IPv6 connection could
+previously cause an address refresh or peer removal to free an interior
+pointer and terminate B<innfeed>.
+
+=item *
+
+B<innfeed> no longer looks at the byte before its response buffer when a peer
+sends a line beginning with a bare LF, and puts the connection to sleep when a
+C<439> response has no Message-ID.  Such a response could previously terminate
+B<innfeed>.
+
+=item *
+
+B<controlchan> now runs B<sm> and B<pgpverify> without a shell when checking
+signed control messages.  Storage tokens and article filenames are passed
+literally, and installation paths containing spaces now work.
+
+=item *
+
+B<ctlinnd> and the other users of the B<innd> control channel now refuse at
+once an encoded command longer than the S<8 KB> that B<innd> can read.  Such a
+command was previously sent where the system allowed it, then ignored by
+B<innd>, leaving the client waiting for a reply.  Also fixed the check for an
+already running server at B<innd> start-up and the equivalent library check.
+
+=item *
+
+If B<innd> cannot accept a connection because it has run out of file
+descriptors, socket buffers or memory, it now waits one second before
+retrying on that socket.  B<innd> continues to serve other connections
+during the wait.  Previously, it could repeatedly log errors and use all
+available CPU time on one core.
+
+=item *
+
+B<innd> now discards an incoming article incrementally after it exceeds
+I<maxartsize>.  It previously retained the rest of the article until its
+terminator arrived, allowing a feeding peer to grow the input buffer far
+beyond the configured article-size limit.
+
+=item *
+
+B<innd> no longer tries to remember an oversized article in history when the
+article ends after the server has been paused or throttled.  History is closed
+by then, so the attempt logged a write error and counted an I/O error.
+
+=item *
+
+The buffindexed overview method now releases its shared memory and semaphores
+when it cannot open the group index.  Repeated failures with different
+overview buffers could previously exhaust the system's semaphore limit.
+
+=item *
+
+CAF headers written by the timecaf storage method no longer contain
+uninitialized structure padding.  The padding could previously store small
+fragments of stale process memory in spool files.
+
+=item *
+
+When every B<ovdb_server> worker has reached I<maxrsconn>, the parent
+now accepts and closes new connections so that readers can fall back to
+direct database access.  Previously, the parent could keep assigning a
+full worker to accept connections that it could not handle.
+
+B<ovdb_server> also waits one second before retrying if it cannot accept
+a connection for lack of file descriptors, socket buffers or memory.
+Existing readers can still send requests during that time.
+
+=item *
+
+The ovdb overview method now clears the padding in new overview record
+headers.  The padding could previously contain bytes from earlier heap
+allocations.
+
+=item *
+
+With compression enabled, the ovdb overview method now stores new records
+larger than 100,000 bytes uncompressed so that searches can read them.
+Older releases could write oversized compressed records that stopped a
+search before it reached later articles.  Existing records stored that
+way remain unreadable and may be removed by B<expireover>.
+
+=item *
+
+B<ovsqlite-server> now waits one second before retrying a connection
+when it runs out of file descriptors, socket buffers or memory.  It
+continues to serve existing clients and commit transactions during the
+wait.
+
+=item *
+
+When SQLite uses WAL mode, B<ovsqlite-server> now commits a transaction after
+250 milliseconds without another modifying request, while retaining the
+existing row and transaction-time limits.  This shortens the delay before
+direct readers see articles on a low-traffic server.  It does not guarantee
+immediate visibility after acceptance, and non-WAL batching is unchanged.
+
+=item *
+
+Fixed a memory leak in B<overchan> that caused its memory use to grow with
+each article processed by an overview channel.
+
+=item *
+
+In standalone daemon mode, B<nnrpd> now logs an error and waits one
+second before retrying when it lacks the file descriptors, socket
+buffers or memory to accept a connection.  Previously, it could keep
+retrying immediately without logging the problem.
+
+=item *
+
+B<nnrpd> now preserves long formatted data lines, such as responses to LIST
+NEWSGROUPS and XGTITLE, instead of truncating them and possibly omitting their
+line ending.  Long HDR, XHDR and XPAT fields requested by Message-ID are also
+preserved.  Malformed stored Path and Xref header fields no longer cause
+out-of-bounds accesses during virtual-host rewriting, and an empty cancel
+control message posted by a reader is now rejected.
+
+=item *
+
+When reader tracking is enabled, B<nnrpd> now saves posts whose Message-ID
+contains a C</> or would make the tracking file name too long.  The canonical
+32-digit hash of such a Message-ID is used in the file name.
+
+=item *
+
+B<nnrpd> no longer crashes when F<readers.conf> inherits unnamed
+authentication methods or resolvers, or when a Perl or Python access hook
+supplies access without a static access group.  A failed AUTHINFO GENERIC
+or USER/PASS attempt also no longer revokes access already granted by a
+resolver or default identity.
+
+=item *
+
+Fixed a memory leak in B<archive> when B<-c> processed a crossposted article
+for more than one matching newsgroup.  It leaked one path for each matching
+newsgroup except the last.
+
+=item *
+
+B<nnrpd> now closes the client connection before finalizing its embedded
+Python interpreter.  Buffered Python output on the client socket is
+discarded.  Python waits for non-daemon threads started by reader hooks
+and runs registered exit handlers.  A hook with a long-lived non-daemon
+thread can keep the reader process running after the client disconnects.
+Hooks that start such threads should arrange for them to finish, for
+example in their close callback.  B<nnrpd> logs hook import errors to
+syslog.
+
+=item *
+
+When B<nnrpd> kills an external resolver or authenticator because it
+timed out or sent a line that is too long, the program is now always
+considered to have failed, and the next resolver or authenticator is
+tried.  Previously, the program was still accepted if it had already sent
+a C<User> line and then exited with status 0.
+
+=item *
+
+Before switching the overview database to WAL mode, B<ovsqlite-server> now
+checks with a scratch database beside it that WAL mode works there, and
+otherwise uses PERSIST mode with a warning.  On some network filesystems,
+such as an NFS mount on an illumos client, SQLite reported WAL mode as
+enabled although it could not use it, which left the database unreadable.
+
+=item *
+
+When filtering an active list by newsgroup type, B<getlist> now reports
+the full text of a malformed entry and continues with the next entry.
+Previously it could warn repeatedly about the same entry.
+
+=item *
+
+B<innd> now rejects a NUL character at the beginning of an article header
+line, as it already did elsewhere in the header.  Isolated CR or LF
+characters are still accepted in headers and article bodies.  The counts
+logged for accepted articles now include occurrences at the start of a
+header line.
+
+=item *
+
+When B<innd> could not store an article received with TAKETHIS, or could not
+write its Message-ID to the history database, it answered with a 439 response
+code, so the peer did not offer the article again.  It now sends a 400
+response code and closes the connection, as S<RFC 4644> requires, so that the
+peer offers the article again later.  When only the history write failed, the
+article is already stored, so a second copy is stored when the peer offers it
+again, as was already the case for IHAVE.
+
+=item *
+
+Update the bundled GNU Libtool from 2.5.4 to 2.6.2.
+
+=item *
+
+Fixed a long-standing use-after-reallocation in B<innd> when generating the
+Xref header field for an article crossposted to enough newsgroups to grow the
+internal buffer.  This bug could cause a spurious C<no matching entry in
+storage.conf> error and throttle the server.  Thanks to Jesse Rehmer for the
+report.
 
 =item *
 
@@ -162,6 +597,42 @@ pages are kept on purpose for later reuse, so the database file stays at its
 high-water mark size); see ovsqlite(5).  Also, auditing the database with
 B<-A> is now the default action of B<ovsqlite-util>.  Thanks to Kevin Bowling
 for these enhancements.
+
+=item *
+
+B<innreport> now reports more B<nnrpd> statistics in daily Usenet reports:
+TLS sessions by protocol and cipher with their ratio to the connections
+logged in the same period, TLS negotiation failures on TLS ports,
+authentication failures (a count of C<bad_auth> log records) by client,
+activity by hour of day, clients with at least 1000 distinct group names
+logged by default (usually programs walking the whole active file, with the
+threshold configurable through the new I<nnrpd_walker_groups> option in
+F<innreport.conf>), connections by address family, and, when
+I<nnrpdoverstats> is set in F<inn.conf> or F<readers.conf>, the counts of
+overview records found and skipped and the share found.  A dash appears
+for the TLS ratio when no connections were logged during the period.
+Readership and domain statistics include final article counts even when
+no connection starts were logged for that client or domain.
+
+Successful and failed C<AUTHINFO GENERIC> lines are now recognized,
+users of a successful C<AUTHINFO GENERIC> are listed among NNRP auth
+users, and users failing to authenticate with an external program no
+longer are.  Articles read before STARTTLS or AUTHINFO SASL are no
+longer counted twice in the NNRP readership and domain statistics.
+
+When the log gives both the server name and the process ID of B<nnrpd>,
+B<innreport> can distinguish connections from the same client.  A denied
+connection then no longer removes articles read on other connections
+from the NNRP readership and domain statistics.  If the log includes the
+C<connect> record, repeated C<bad_auth> denials on that connection count
+as one denied connection.
+
+Without process IDs, B<innreport> counts each denial record as a denied
+connection, up to the number of connections logged for that client.
+As before, if all its recorded connections are denied, the client and
+its articles are omitted from the readership and domain statistics.
+In logs combined from several servers, this rule applies only to records
+without process IDs.
 
 =item *
 
@@ -255,8 +726,21 @@ rejection of invalid storage classes in F<expire.ctl>, validation of corrupt
 OVDB records and search handles, a more robust configuration parser, the
 reset of timecaf resources after failed operations, and the detection of
 malformed Xref records stored with tradspool and of corrupt history records.
-The overview and storage backends also validate more structures before using
-them.  Many thanks to Kevin Bowling for the patches.
+
+INN also checks bounds when encoding data in hexadecimal, parsing batch
+files in B<innxmit>, listener commands in B<innfeed>, Xref header fields
+in B<overchan> and dumps in B<ninpaths>, and trimming whitespace in
+B<actsync> and B<innfeed>.  Further checks cover the growth of the file
+list in B<fastrm>, the allocation of the reader tracking log path in
+B<nnrpd> and size conversions when reading whole files into memory,
+converting articles to wire format and accessing tradindexed overview
+data.
+
+The timecaf storage method validates the metadata of CAF files, retries
+partial writes and removes temporary files if creation fails.  The
+buffindexed overview method validates its F<group.index> file and no
+longer frees memory twice when mapping overview data fails.  Many thanks
+to Kevin Bowling for the patches.
 
 =item *
 
