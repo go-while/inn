@@ -8,19 +8,25 @@
 
 #include "portable/system.h"
 
+#include "portable/mmap.h"
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <sys/wait.h>
 
 #include "inn/innconf.h"
 #include "inn/libinn.h"
 #include "inn/messages.h"
+#include "inn/mmap.h"
 #include "inn/ov.h"
 #include "inn/overview.h"
 #include "inn/storage.h"
 #include "inn/vector.h"
 #include "inn/wire.h"
 #include "tap/basic.h"
+
+#include "../../storage/tradindexed/tdx-private.h"
+#include "../../storage/tradindexed/tdx-structure.h"
 
 /* Used as the artificial token for all articles inserted into overview. */
 static const TOKEN faketoken = {1, 1, ""};
@@ -209,6 +215,72 @@ has_token(void *cookie, const char *message_id)
     return lookup->found;
 }
 
+struct lock_check {
+    int calls;
+    bool locked;
+};
+
+/* Called by expire while it builds the new group files.  Ask a child process
+   whether this process holds a write lock on the group entries, since
+   F_GETLK never reports the caller's own locks. */
+static bool
+check_lock(void *cookie, const char *message_id UNUSED)
+{
+    struct lock_check *check = cookie;
+    struct flock lock;
+    char *path;
+    pid_t parent, child;
+    int fd, status;
+
+    check->calls++;
+    parent = getpid();
+    path = concatpath(innconf->pathoverview, "group.index");
+    child = fork();
+    if (child < 0)
+        sysdie("Cannot fork lock check child");
+    if (child == 0) {
+        alarm(10);
+        fd = open(path, O_RDONLY);
+        if (fd < 0)
+            _exit(2);
+        memset(&lock, 0, sizeof(lock));
+        lock.l_type = F_RDLCK;
+        lock.l_whence = SEEK_SET;
+        lock.l_start = sizeof(struct group_header);
+        lock.l_len = 0;
+        if (fcntl(fd, F_GETLK, &lock) < 0)
+            _exit(2);
+        _exit(lock.l_type == F_WRLCK && lock.l_pid == parent ? 0 : 1);
+    }
+    free(path);
+    check->locked = waitpid(child, &status, 0) == child && WIFEXITED(status)
+                    && WEXITSTATUS(status) == 0;
+    return true;
+}
+
+/* Record a wrong index inode for a group, as after an interrupted rebuild. */
+static void
+break_index_inode(const char *group)
+{
+    struct group_index *index;
+    struct group_entry *entry;
+    struct group_data *data;
+
+    index = tdx_index_open(true);
+    if (index == NULL)
+        die("Cannot open group index");
+    entry = tdx_index_entry(index, group);
+    if (entry == NULL)
+        die("Cannot find group %s", group);
+    data = tdx_data_open(index, group, entry);
+    if (data == NULL)
+        die("Cannot open data for %s", group);
+    entry->indexinode = data->indexinode + 1;
+    inn_msync_page(entry, sizeof(*entry), MS_ASYNC);
+    tdx_data_close(data);
+    tdx_index_close(index);
+}
+
 /* Use the article in tradspool to exercise both expiration interfaces.
    A direct stat will always find the article, even if the callback doesn't. */
 static void
@@ -221,6 +293,7 @@ test_expire(int n, TOKEN token, TOKEN trash)
     struct overview_expire expire = {0};
     struct lookup present = {0, true};
     struct lookup absent = {0, false};
+    struct lock_check check = {0, false};
     bool statall;
     ARTNUM low;
     int lo, count = -1;
@@ -253,6 +326,16 @@ test_expire(int n, TOKEN token, TOKEN trash)
     expire.cookie = &absent;
     ok(n++, overview_expire(overview, group, &low, &expire));
     ok_int(n++, 0, absent.calls);
+
+    /* Expire must keep the group entry write-locked while it builds the new
+       files, even if the recorded index inode is wrong. */
+    break_index_inode(group);
+    expire.statall = false;
+    expire.cookie = &check;
+    expire.has_token = check_lock;
+    ok(n++, overview_expire(overview, group, &low, &expire));
+    ok_int(n++, 1, check.calls);
+    ok(n++, check.locked);
     overview_close(overview);
 
     if (!OVopen(OV_READ | OV_WRITE))
@@ -303,8 +386,8 @@ main(void)
     }
 
     /* Seven group/article pairs, four inserts, the count, four cancellation
-       checks, and seventeen expiration checks. */
-    test_init(7 * 4 + 4 + 5 + 17);
+       checks, and twenty expiration checks. */
+    test_init(7 * 4 + 4 + 5 + 20);
 
     fake_innconf();
     overview = overview_init();

@@ -1087,9 +1087,23 @@ tdx_expire(const char *group, ARTNUM *low,
     new_entry.base = 0;
     old_low = entry->low;
     old_high = entry->high;
-    data = tdx_data_open(index, group, entry);
-    if (data == NULL)
+
+    /* Open the data files directly rather than with tdx_data_open.  On an
+       inode mismatch, tdx_data_open takes and then releases a read lock on
+       the group entry, and since fcntl locks don't nest, that would drop the
+       write lock held for the rebuild.  Retry once on a mismatch in case
+       the files were being renamed into place. */
+    data = tdx_data_new(group, true);
+    if (!tdx_data_open_files(data))
         goto fail;
+    if (entry->indexinode != data->indexinode) {
+        if (!tdx_data_open_files(data))
+            goto fail;
+        if (entry->indexinode != data->indexinode)
+            warn("tradindexed: index inode mismatch for %s", group);
+    }
+    data->high = entry->high;
+    data->base = entry->base;
     if (!tdx_data_expire_start(group, data, &new_entry, lookup))
         goto fail;
     old_inode = entry->indexinode;

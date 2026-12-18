@@ -273,6 +273,14 @@ logged through syslog.  With its default settings, B<rsyslog> wrote a
 literal C<#012> at the end of these lines.  The scripts use the new
 INN::Utils::Syslog Perl module for that.
 
+=item *
+
+B<expireover> now keeps the lock on a B<tradindexed> group while it
+rewrites the group's overview files.  Previously, if the group's index
+file did not match the inode recorded in F<group.index>, for instance
+after an interrupted rebuild, the lock was released early and overview
+data that B<innd> added to that group during the run could be lost.
+
 =back
 
 =head1 Upgrading to 2.7.5
