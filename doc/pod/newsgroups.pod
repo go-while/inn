@@ -35,6 +35,14 @@ description.
 
 You can get the F<newsgroups> file of another NNTP server with getlist(1).
 
+The F<cleannewsgroups> script from the F<contrib> directory
+can clean up a local file after you append new descriptions.  It keeps
+the last usable description for each group listed in F<active> and
+sorts the result by group name.  It drops groups you do not carry
+and groups with only empty or placeholder descriptions, such as a
+question mark or C<no description>.  Save a copy first, since the
+script replaces the configured F<newsgroups> file.
+
 =head1 PREFERRED FORMAT FOR A ONE-LINE NEWSGROUP DESCRIPTION
 
 As far as the format of the F<newsgroups> file is concerned, there is a
