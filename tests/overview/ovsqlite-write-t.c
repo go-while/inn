@@ -32,10 +32,10 @@ static const TOKEN faketoken = {1, 1, ""};
 /* The server commits a WAL transaction after 250 ms without a modifying
    request.  Stay clearly below that when deciding that no commit may have
    happened yet, and wait much longer than that for one to appear. */
-#    define IDLE_SAFE_USEC 200000L
-#    define COMMIT_WAIT_SEC 3
-#    define BURST_ARTICLES 8
-#    define BURST_GAP_USEC 100000
+#    define IDLE_SAFE_USEC    200000L
+#    define COMMIT_WAIT_SEC   3
+#    define BURST_ARTICLES    8
+#    define BURST_GAP_USEC    100000
 #    define BUSY_TIMEOUT_MSEC 2000
 
 /* An independent connection to the database while the writer stays open.
@@ -75,8 +75,8 @@ snapshot_open(struct snapshot *snap)
     /* The writer or a checkpoint can hold a lock for a moment: wait for it
        instead of failing the test with SQLITE_BUSY. */
     sqlite3_busy_timeout(snap->db, BUSY_TIMEOUT_MSEC);
-    status = sqlite3_prepare_v2(snap->db, "pragma journal_mode", -1, &stmt,
-                                NULL);
+    status =
+        sqlite3_prepare_v2(snap->db, "pragma journal_mode", -1, &stmt, NULL);
     if (status != SQLITE_OK || sqlite3_step(stmt) != SQLITE_ROW
         || sqlite3_column_text(stmt, 0) == NULL)
         goto error;
@@ -138,7 +138,8 @@ wait_for_commit(struct snapshot *snap, long long expected, const char *group,
     struct timeval start, request = {0, 0};
     long long count;
     long gap, longest = 0;
-    int lo, hi, n, flag;
+    ARTNUM lo, hi;
+    int n, flag;
 
     if (group != NULL)
         request = *last_write;
@@ -191,7 +192,8 @@ write_burst(struct snapshot *snap, const char *group, long long before,
 {
     char line[512];
     struct timeval started, previous = {0, 0};
-    int lo, hi, n, flag, i;
+    ARTNUM lo, hi;
+    int n, flag, i;
     unsigned long artnum;
     long long count;
     long span;

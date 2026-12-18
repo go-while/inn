@@ -25,7 +25,7 @@
 #include "inn/vector.h"
 #include "inn/wire.h"
 #include "ovinterface.h"
-#include "ovmethods.h"
+#include "storage/ovmethods.h"
 
 /* This struct is opaque to callers and is returned by overview_open.  It
    encapsulates any internal state used by the overview subsystem. */
@@ -75,7 +75,7 @@ overview_open(int mode)
     }
 
     /* We have enough information to initialize the method. */
-    status = ov_methods[i].open(mode);
+    status = ov_methods[i].open(mode, 0);
     if (!status)
         return NULL;
     overview = xmalloc(sizeof(struct overview));
@@ -99,6 +99,8 @@ overview_close(struct overview *overview)
     if (overview == NULL)
         return;
     overview->method->close();
+    buffer_free(overview->overdata);
+    cvector_free(overview->groups);
     free(overview);
 }
 
@@ -111,14 +113,15 @@ bool
 overview_group(struct overview *overview, const char *group,
                struct overview_group *stats)
 {
-    int lo, hi, count, flag;
+    ARTNUM lo, hi;
+    int count, flag;
     bool status;
 
     status = overview->method->groupstats(group, &lo, &hi, &count, &flag);
     if (!status)
         return false;
-    stats->high = hi;
     stats->low = lo;
+    stats->high = hi;
     stats->count = count;
     stats->flag = flag;
     return true;
@@ -213,6 +216,7 @@ overview_add_xref(struct overview *overview, const char *xref,
             continue;
         success = success && overview_add(overview, group, data);
     }
+    free(xref_copy);
     return success;
 }
 
@@ -353,13 +357,15 @@ bool
 overview_expire(struct overview *overview, const char *group, ARTNUM *low,
                 struct overview_expire *data)
 {
+    const struct overview_lookup lookup = {data->statall, data->cookie,
+                                           data->has_token};
     int newlow;
     bool status;
 
     EXPprocessed = 0;
     EXPunlinked = 0;
     EXPoverindexdrop = 0;
-    status = overview->method->expiregroup(group, &newlow, data->history);
+    status = overview->method->expiregroup(group, &newlow, &lookup);
     data->processed += EXPprocessed;
     data->dropped += EXPunlinked;
     data->indexdropped += EXPoverindexdrop;

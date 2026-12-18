@@ -3,11 +3,13 @@
 
 #include "config.h"
 
+struct overview_lookup;
+
 BEGIN_DECLS
 
-bool buffindexed_open(int mode);
-bool buffindexed_groupstats(const char *group, int *lo, int *hi, int *count,
-                            int *flag);
+bool buffindexed_open(int mode, int fdlimit);
+bool buffindexed_groupstats(const char *group, ARTNUM *lo, ARTNUM *hi,
+                            int *count, int *flag);
 bool buffindexed_groupadd(const char *group, ARTNUM lo, ARTNUM hi, char *flag);
 bool buffindexed_groupdel(const char *group);
 bool buffindexed_add(const char *group, ARTNUM artnum, TOKEN token, char *data,
@@ -18,9 +20,11 @@ bool buffindexed_search(void *handle, ARTNUM *artnum, char **data, int *len,
                         TOKEN *token, time_t *arrived);
 void buffindexed_closesearch(void *handle);
 bool buffindexed_getartinfo(const char *group, ARTNUM artnum, TOKEN *token);
-bool buffindexed_expiregroup(const char *group, int *lo, struct history *h);
+bool buffindexed_expiregroup(const char *group, int *lo,
+                             const struct overview_lookup *lookup);
 bool buffindexed_ctl(OVCTLTYPE type, void *val);
 void buffindexed_close(void);
+#define buffindexed_fdreserve NULL
 
 END_DECLS
 
