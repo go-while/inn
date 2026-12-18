@@ -2,7 +2,7 @@
 
 =head1 NAME
 
-innfeed, imapfeed - Multi-host, multi-connection, streaming NNTP feeder
+innfeed - Multi-host, multi-connection, streaming NNTP feeder
 
 =head1 SYNOPSIS
 
@@ -19,12 +19,6 @@ CHECK/TAKETHIS streaming extension.  B<innfeed> can feed any number of
 remote hosts at once and will open multiple connections to each host if
 configured to do so.  The only limitations are the process limits for open
 file descriptors and memory.
-
-As an alternative to using NNTP, INN may also be fed to an IMAP server.
-This is done by using an executable called B<imapfeed>, which is identical
-to B<innfeed> except for the delivery process.  The new version has two
-types of connections: an LMTP connection to deliver regular messages and
-an IMAP connection to handle control messages.
 
 Used in conjunction with delayer(8), B<innfeed> can send a delayed feed to
 remote peers or to another local instance of B<innd>, notably to permit the
@@ -209,7 +203,10 @@ The number of articles which were sent to the remote host and accepted by it.
 The number of articles offered to the host that it indicated it did not
 want because it had already seen the message-ID.  The remote host indicates
 this by sending a 435 response to an IHAVE command or a 438 response to
-a CHECK command.
+a CHECK command.  Articles to which the remote host answered a CHECK or IHAVE
+command with a 500 or 501 response (for instance because it does not agree
+about the syntax of the message-ID) are counted here too; B<innfeed> drops
+them and logs a warning with their message-ID.
 
 =item rejected
 
@@ -218,6 +215,8 @@ it determined either that it already had the article or it did not want it
 because of the article's Newsgroups or Distribution header fields, etc.
 The remote host indicates that it is rejecting the article by sending a
 437 or 439 response after B<innfeed> sent the entire article.
+A 500 or 501 response to a TAKETHIS command or to the body of an IHAVE
+command is counted here too.
 
 =item missing
 
@@ -403,8 +402,12 @@ OFF the use of mmap(); otherwise, it has no effect.
 
 =item B<-o> I<bytes>
 
-The B<-o> flag sets a value of the maximum number of bytes of article data
-B<innfeed> is supposed to keep in memory.  This does not work properly yet.
+The B<-o> flag sets the maximum number of bytes of article data B<innfeed>
+tries to keep in memory.  When reading an article would exceed this limit,
+B<innfeed> first frees the contents of other articles it holds that are
+not being sent.  If that is not enough, it reads the article anyway and
+logs once that it exceeds the limit.  I<bytes> must be a positive integer
+no larger than C<4294967295>.  The default value is C<10485760> (10 MB).
 
 =item B<-p> I<pid-file>
 
