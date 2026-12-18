@@ -44,7 +44,12 @@ compiled_tests = tests/authprogs/ident.t tests/authprogs/ident-response.t \
     tests/util/innbind.t tests/runtests \
     tests/authprogs/ident-test tests/clients/getlist-active \
     tests/lib/xmalloc tests/overview/ovsqlite-damage.t \
-    tests/overview/ovsqlite-read.t tests/overview/ovsqlite-write.t
+    tests/overview/ovsqlite-read.t tests/overview/ovsqlite-write.t \
+    tests/lib/mmap.t \
+    tests/lib/sequence.t \
+    tests/lib/sqlite-helper.t \
+    tests/lib/timer.t \
+    tests/storage/tombstone.t
 check_PROGRAMS += $(compiled_tests)
 EXTRA_PROGRAMS += tests/lib/history-bench
 
@@ -486,6 +491,21 @@ tests_lib_history_bench_SOURCES = tests/lib/history-bench.c
 tests_lib_history_bench_LDADD = $(test_history_libs)
 
 tests_nnrpd_auth_ext_t_DEPENDENCIES = nnrpd/auth-ext.o $(test_libs) tests/nnrpd/auth-test
+tests_lib_mmap_t_SOURCES = tests/lib/mmap-t.c
+tests_lib_mmap_t_LDADD = $(test_libs)
+
+tests_lib_sequence_t_SOURCES = tests/lib/sequence-t.c
+tests_lib_sequence_t_LDADD = $(test_libs)
+
+tests_lib_sqlite_helper_t_SOURCES = tests/lib/sqlite-helper-t.c
+tests_lib_sqlite_helper_t_LDADD = $(test_libs) $(SQLITE3_LDFLAGS) $(SQLITE3_LIBS)
+
+tests_lib_timer_t_SOURCES = tests/lib/timer-t.c
+tests_lib_timer_t_LDADD = $(test_libs)
+
+tests_storage_tombstone_t_SOURCES = tests/storage/tombstone-t.c
+tests_storage_tombstone_t_LDADD = $(test_storage_libs)
+
 test_scripts = tests/authprogs/krb5.t tests/clients/server-list tests/docs/pod.t \
     tests/nnrpd/auth-program.t tests/nnrpd/auth-test tests/nnrpd/protocol.t \
     tests/nnrpd/tls.t tests/nnrpd/virtual-path.t \
