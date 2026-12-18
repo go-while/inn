@@ -35,28 +35,28 @@ main(void)
     cycbufftab = &buffer;
     buffer.bitfield = &header;
     refresh_interval = 30;
-    strcpy(header.freea, "100");
-    strcpy(header.updateda, "1");
-    strcpy(header.cyclenuma, "2");
+    strlcpy(header.freea, "100", sizeof(header.freea));
+    strlcpy(header.updateda, "1", sizeof(header.updateda));
+    strlcpy(header.cyclenuma, "2", sizeof(header.cyclenuma));
     lookup(&buffer, 100);
     is_int(2, buffer.cyclenum, "initial lookup refreshes at elapsed zero");
 
-    strcpy(header.cyclenuma, "3");
+    strlcpy(header.cyclenuma, "3", sizeof(header.cyclenuma));
     wall += 3600;
     elapsed.tv_sec = 30;
     lookup(&buffer, 100);
     is_int(2, buffer.cyclenum, "a forward step does not expire the interval");
-    strcpy(header.cyclenuma, "4");
+    strlcpy(header.cyclenuma, "4", sizeof(header.cyclenuma));
     wall -= 7200;
     elapsed.tv_sec++;
     lookup(&buffer, 100);
     is_int(4, buffer.cyclenum, "a backward step does not delay the refresh");
 
-    strcpy(header.cyclenuma, "6");
+    strlcpy(header.cyclenuma, "6", sizeof(header.cyclenuma));
     lookup(&buffer, 5);
     is_int(6, buffer.cyclenum,
            "possible rollover still refreshes immediately");
-    strcpy(header.cyclenuma, "7");
+    strlcpy(header.cyclenuma, "7", sizeof(header.cyclenuma));
     elapsed.tv_sec += 31;
     lookup(&buffer, 100);
     is_int(7, buffer.cyclenum, "periodic refresh continues");
@@ -66,7 +66,7 @@ main(void)
     cycbufftab = NULL;
     cnfs_shutdown();
     cycbufftab = &buffer;
-    strcpy(header.cyclenuma, "9");
+    strlcpy(header.cyclenuma, "9", sizeof(header.cyclenuma));
     lookup(&buffer, 100);
     is_int(9, buffer.cyclenum, "first lookup after shutdown refreshes");
     return 0;
