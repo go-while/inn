@@ -27,7 +27,6 @@
 #include <sys/stat.h>
 
 #include "inn/fdflag.h"
-#include "inn/history.h"
 #include "inn/innconf.h"
 #include "inn/libinn.h"
 #include "inn/messages.h"
@@ -871,7 +870,8 @@ fail:
 */
 bool
 tdx_data_expire_start(const char *group, struct group_data *data,
-                      struct group_entry *index, struct history *history)
+                      struct group_entry *index,
+                      const struct overview_lookup *lookup)
 {
     struct group_data *new_data;
     struct search *search = NULL;
@@ -897,17 +897,9 @@ tdx_data_expire_start(const char *group, struct group_data *data,
     /* Loop through all of the articles in the group, adding the ones that are
        still valid to the new index. */
     while (tdx_search(search, &article)) {
-        ARTHANDLE *ah;
-
-        if (!SMprobe(EXPENSIVESTAT, &article.token, NULL) || OVstatall) {
-            ah = SMretrieve(article.token, RETR_STAT);
-            if (ah == NULL)
-                continue;
-            SMfreearticle(ah);
-        } else {
-            if (!OVhisthasmsgid(history, article.overview))
-                continue;
-        }
+        if (!OVarticleexists(lookup, article.token, article.overview,
+                             article.overlen))
+            continue;
         if (innconf->groupbaseexpiry)
             if (OVgroupbasedexpire(article.token, group, article.overview,
                                    article.overlen, article.arrived,
@@ -1065,8 +1057,8 @@ clear:
     new_entry.offset = 0;
     new_entry.length = 0;
     offset = (entry - data->index) * sizeof(struct index_entry);
-    if (xpwrite(data->indexfd, &new_entry, sizeof(new_entry), offset) != 0)
-        warn("tradindexed: unable to repair %s:%lu", group, article);
+    if (xpwrite(data->indexfd, &new_entry, sizeof(new_entry), offset) < 0)
+        syswarn("tradindexed: unable to repair %s:%lu", group, article);
 }
 
 
