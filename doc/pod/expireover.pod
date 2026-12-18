@@ -13,7 +13,8 @@ B<expireover> expires old entries from the news overview database.  It
 reads in a list of newsgroups (by default from I<pathdb>/active, but a
 different file can be specified with the B<-f> option) and then removes
 from the overview database mentions of any articles that no longer exist
-in the news spool.
+in the news spool.  With tradindexed, expiry skips rebuilding overview files for
+groups with no entries and an already normalized pair of water marks.
 
 If I<groupbaseexpiry> in F<inn.conf> is true, B<expireover> also removes
 old articles from the news spool according to the expiration rules in
@@ -63,6 +64,10 @@ The false positive rate and memory usage of the Bloom filter are
 controlled by the I<expirebloomfp> setting in F<inn.conf>.  Setting it
 to C<0> disables the Bloom filter.  The Bloom filter is also disabled
 when the B<-s> flag is used.
+
+If the history database cannot be opened, B<expireover> exits with an
+error before changing overview.  With B<-s>, B<expireover> checks the
+spool directly and does not open the history database.
 
 =head1 OPTIONS
 
