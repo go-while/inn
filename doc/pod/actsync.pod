@@ -474,7 +474,10 @@ affected by the sync (or merge) with the remote host.
 The sync (or merge) may be accomplished directly by use of the C<x> or
 C<xi> format.  With this format, B<actsync> uses the execl(2) system call
 to directly execute B<ctlinnd> commands.  The output of such exec calls
-may be seen if the verbosity level is at least C<2>.
+may be seen if the verbosity level is at least C<2>.  If a command fails,
+B<actsync> continues with the remaining commands and exits with a nonzero
+status.  Declining a command in interactive mode does not count as a
+failure.  Check which changes succeeded before retrying.
 
 The B<actsync> utility will pause for 4 seconds before each command is
 executed if C<-o x> is selected.  See the B<-z> flag below for

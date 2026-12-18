@@ -324,7 +324,7 @@ static void ignore_grps(struct grp *, int grplen, struct pat *, int iglen);
 static int merge_cmp(const void *, const void *);
 static void merge_grps(struct grp *, int grplen, char *host1, char *host2);
 static int active_cmp(const void *, const void *);
-static void output_grps(struct grp *, int grplen);
+static bool output_grps(struct grp *, int grplen);
 static void error_mark(struct grp *, int grplen, int hostid);
 static int eq_merge_cmp(const void *, const void *);
 static int mark_eq_probs(struct grp *, int grplen, int hostid, char *host1,
@@ -376,10 +376,7 @@ main(int argc, char *argv[])
     }
 
     /* output result of merge */
-    output_grps(grp, grplen);
-
-    /* all done */
-    exit(0);
+    return output_grps(grp, grplen) ? 0 : 1;
 }
 
 /*
@@ -1783,7 +1780,7 @@ active_cmp(const void *arg_a, const void *arg_b)
  *    grp       array of groups
  *    grplen    length of grp array in elements
  */
-static void
+static bool
 output_grps(struct grp *grp, int grplen)
 {
     int add;           /* number of groups added */
@@ -1800,6 +1797,8 @@ output_grps(struct grp *grp, int grplen)
     double host1_same; /* % of host1 that is the same */
     struct hash *existing_hier; /* hash of existing hierarchies for -T */
     char *p, *q;
+    bool success = true;
+    int result;
     int i;
 
     /* firewall */
@@ -2074,8 +2073,11 @@ output_grps(struct grp *grp, int grplen)
                     if (rm_cycle) {
                         if (D_REPORT && o_flag == OUTPUT_EXEC)
                             warn("rmgroup %s", grp[i].name);
-                        if (!exec_cmd(o_flag, "rmgroup", grp[i].name, NULL,
-                                      NULL)) {
+                        result = exec_cmd(o_flag, "rmgroup", grp[i].name, NULL,
+                                          NULL);
+                        if (result <= 0) {
+                            if (result < 0)
+                                success = false;
                             ++not_done;
                         } else {
                             ++remove;
@@ -2090,8 +2092,11 @@ output_grps(struct grp *grp, int grplen)
                         if (D_REPORT && o_flag == OUTPUT_EXEC)
                             warn("newgroup %s %s %s", grp[i].name,
                                  grp[i].outtype, new_name);
-                        if (!exec_cmd(o_flag, "newgroup", grp[i].name,
-                                      grp[i].outtype, new_name)) {
+                        result = exec_cmd(o_flag, "newgroup", grp[i].name,
+                                          grp[i].outtype, new_name);
+                        if (result <= 0) {
+                            if (result < 0)
+                                success = false;
                             ++not_done;
                         } else {
                             ++add;
@@ -2107,8 +2112,11 @@ output_grps(struct grp *grp, int grplen)
                         if (D_REPORT && o_flag == OUTPUT_EXEC)
                             warn("changegroup %s %s", grp[i].name,
                                  grp[i].outtype);
-                        if (!exec_cmd(o_flag, "changegroup", grp[i].name,
-                                      grp[i].outtype, NULL)) {
+                        result = exec_cmd(o_flag, "changegroup", grp[i].name,
+                                          grp[i].outtype, NULL);
+                        if (result <= 0) {
+                            if (result < 0)
+                                success = false;
                             ++not_done;
                         } else {
                             ++change;
@@ -2146,6 +2154,7 @@ output_grps(struct grp *grp, int grplen)
         if (o_flag == OUTPUT_EXEC || o_flag == OUTPUT_IEXEC)
             warn("STATUS: %d exec(s) not performed", not_done);
     }
+    return success;
 }
 
 /*
@@ -2472,7 +2481,8 @@ mark_eq_probs(struct grp *grp, int grplen, int hostid, char *host1,
  *
  * returns:
  *    1    exec was performed
- *    0    exec was not performed
+ *    0    user declined the command
+ *   -1    command failed
  */
 static int
 exec_cmd(int mode, const char *cmd, char *grp, char *type, const char *who)
@@ -2621,21 +2631,21 @@ exec_cmd(int mode, const char *cmd, char *grp, char *type, const char *who)
                  (type ? "" : " "), (type ? type : ""), (who ? "" : " "),
                  (who ? who : ""));
             /* assume no work was done */
-            return 0;
+            return -1;
         }
         if (WIFSIGNALED(status)) {
             warn("    %s %s %s%s%s%s%s killed by signal %d", CTLINND_NAME, cmd,
                  grp, (type ? "" : " "), (type ? type : ""), (who ? "" : " "),
                  (who ? who : ""), WTERMSIG(status));
             /* assume no work was done */
-            return 0;
+            return -1;
         }
         if (!WIFEXITED(status)) {
             warn("    %s %s %s%s%s%s%s returned unknown wait status: 0x%x",
                  CTLINND_NAME, cmd, grp, (type ? "" : " "), (type ? type : ""),
                  (who ? "" : " "), (who ? who : ""), (unsigned int) status);
             /* assume no work was done */
-            return 0;
+            return -1;
         }
         exitval = WEXITSTATUS(status);
         if (exitval != 0) {
@@ -2643,7 +2653,7 @@ exec_cmd(int mode, const char *cmd, char *grp, char *type, const char *who)
                  cmd, grp, (type ? "" : " "), (type ? type : ""),
                  (who ? "" : " "), (who ? who : ""), exitval);
             /* assume no work was done */
-            return 0;
+            return -1;
         }
     }
 

@@ -273,6 +273,12 @@ logged through syslog.  With its default settings, B<rsyslog> wrote a
 literal C<#012> at the end of these lines.  The scripts use the new
 INN::Utils::Syslog Perl module for that.
 
+=item *
+
+B<actsync> now exits with a nonzero status if a B<ctlinnd> command fails
+under B<-o x> or B<-o xi>, even if other commands succeed.  Declining
+a command at the interactive prompt does not count as a failure.
+
 =back
 
 =head1 Upgrading to 2.7.5
