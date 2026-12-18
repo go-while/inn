@@ -1,5 +1,12 @@
 =encoding utf-8
 
+=begin man
+
+.SH NAME
+inn\-readme \- Introduction to the InterNetNews project
+
+=end man
+
 =head1 Welcome to the InterNetNews project!
 
 =head2 INN 2.8
@@ -123,10 +130,10 @@ enough of a headache that a lot of the newer parts of INN will no longer
 compile with a non-ANSI compiler.  B<gcc> itself will compile with most
 vendor non-ANSI compilers, however, so if you're stuck with one,
 installing B<gcc> is highly recommended.  Not only will it let you build INN,
-it will make installing lots of other software much easier.  You may also
-need GNU B<make> (particularly if your system B<make> is BSD-derived), although
-most SysV B<make> programs should work fine.  Compiling INN also currently
-requires a B<yacc> implementation (B<bison> will do fine).
+it will make installing lots of other software much easier.
+
+INN builds with GNU B<make>, B<bmake>, or the system B<make> on OpenBSD.
+Building from Git also requires a B<yacc> implementation such as B<bison>.
 
 INN uses GNU B<autoconf> to probe the capabilities of your
 system, and therefore should compile on nearly any Unix
@@ -142,7 +149,7 @@ S<Perl 5.8.0> or later is required to build INN, run several subsystems,
 and use the embedded Perl filtering and authentication hook support (which is
 highly recommended; some excellent spam filters have been written for INN).
 Depending on what language you want to write your filters and authentication
-hooks in, you may also want to install S<Python 2.3.0> or later, or S<Python
+hooks in, you may also want to install S<Python 2.5.0> or later, or S<Python
 3.3.0> or later.
 
 For support for authenticated control messages, you will need either PGP
@@ -154,10 +161,9 @@ or the C<ovsqlite> overview storage method, you'll need S<SQLite 3.24.0> or
 later.  If you have zlib available, you can also compress overview before it's
 stored into C<ovdb> or C<ovsqlite>, and enable the COMPRESS capability, an
 NNTP extension.  For support for news reading over TLS, you'll need OpenSSL or
-LibreSSL.  To support SASL authentication to B<nnrpd> or to feed newsgroups to
-an IMAP server with SASL authentication, you'll need the Cyrus SASL libraries.
-INN can also check passwords against a Kerberos KDC; for this, you will need
-Kerberos libraries.
+LibreSSL.  To support SASL authentication to B<nnrpd>, you'll need the Cyrus
+SASL libraries.  INN can also check passwords against a Kerberos KDC if you
+have the Kerberos libraries.
 
 =head1 Getting Started
 
@@ -241,8 +247,8 @@ development source can be obtained by cloning it using a Git client:
 
     git clone https://github.com/InterNetNews/inn.git
 
-You can also download L<daily
-snapshots|https://archives.eyrie.org/software/inn/snapshots/> produced
+You can also download L<nightly
+snapshots|https://github.com/InterNetNews/inn/releases/tag/nightly> produced
 only if the current code compiles and passes the test suite, so they
 have undergone at least some basic validation, although they've not
 been tested by a human.
