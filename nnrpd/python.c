@@ -137,7 +137,8 @@ PYstring(PyObject *object)
 */
 void
 PY_authenticate(char *file, char *User, char *Password, int *code,
-                char *errorstring, char *newUser)
+                char *errorstring, size_t errorstringsize, char *newUser,
+                size_t newUsersize)
 {
     PyObject *result, *item, *proc;
     PyObject *PYauthitem[_PY_MAX_AUTH_ITEM];
@@ -243,7 +244,7 @@ PY_authenticate(char *file, char *User, char *Password, int *code,
         Reply("%d Internal error (2).  Goodbye!\r\n", NNTP_FAIL_TERMINATING);
         ExitWithStats(1, true);
     }
-    strlcpy(errorstring, temp, BIG_BUFFER);
+    strlcpy(errorstring, temp, errorstringsize);
 
     if (PyTuple_Size(result) == 3) {
         /* Get the username string. */
@@ -267,7 +268,7 @@ PY_authenticate(char *file, char *User, char *Password, int *code,
                   NNTP_FAIL_TERMINATING);
             ExitWithStats(1, true);
         }
-        strlcpy(newUser, temp, BIG_BUFFER);
+        strlcpy(newUser, temp, newUsersize);
     }
 
     Py_DECREF(result);
