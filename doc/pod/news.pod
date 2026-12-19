@@ -185,6 +185,26 @@ history database.
 
 =item *
 
+B<nntpget> now stops at the first failed transfer, rather than skipping past
+it, and exits with a non-zero status.  Only C<335> lets an offer proceed and
+C<435> declines it; a sent article is settled only by C<235> or C<437>, and an
+article the source no longer has (C<430>) is skipped; any other reply,
+including a deferral, stops the run.  With B<-u>, the checkpoint file is left
+unchanged on a failed transfer, so the next invocation retries from the same
+point.  Its timestamp is now taken from the remote server's own
+clock, read with the C<DATE> command before C<NEWNEWS>, instead of the local
+time of the write, so no article arriving during a transfer is skipped.  If
+the server does not support C<DATE>, this host's clock read just before
+C<NEWNEWS> is used instead; this avoids advancing the checkpoint by the
+duration of the transfer, but an article can still be missed if this host's
+clock is ahead of the server's.
+Scripts that read Message-IDs from standard input and relied on a zero exit
+status now see a non-zero status when the transfer does not complete, and
+without B<-o> the Message-IDs still needed are no longer written among the
+article data on standard output.  See nntpget(8).
+
+=item *
+
 With I<overcachesize> set to C<0>, B<tradindexed> now closes group
 files after each operation or when a search ends.  Previously, writers
 could run out of file descriptors when caching was disabled.
