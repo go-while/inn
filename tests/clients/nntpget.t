@@ -157,7 +157,7 @@ sub serve_local {
             print $c (
                 $tag eq 'final'
                 ? "403 unavailable\r\n"
-                : "235 accepted\r\n"
+                : "436 try later\r\n"
             );
         } elsif ($line eq 'QUIT') {
             print $c "205 closing connection\r\n";
@@ -194,12 +194,32 @@ sub run_nntpget {
     if (grep { $_ eq '-o' } @options) {
         push(@peers, start_peer($local, \&serve_local, $tag));
     }
+
+    # With no checkpoint, supply one ID and keep the producer open while
+    # waiting for the client.  There is no reader for its retry output.
+    my ($input, $producer);
+    if (defined $checkpoint) {
+        push(@options, '-u', $checkpoint);
+    } else {
+        pipe($input, $producer) or die "cannot create input pipe: $!\n";
+        my $line = "$ids[0]\n";
+        syswrite($producer, $line) == length($line)
+          or die "cannot supply a Message-ID: $!\n";
+    }
     my $kid = fork;
     die "cannot fork: $!\n" unless defined $kid;
     if ($kid == 0) {
-        open(STDOUT, '>', $out) or POSIX::_exit(126);
+        if (defined $checkpoint) {
+            open(STDOUT, '>', $out) or POSIX::_exit(126);
+        } else {
+            close($producer);
+            open(STDIN, '<&', $input) or POSIX::_exit(126);
+            pipe(my $reader, my $writer) or POSIX::_exit(126);
+            close($reader);
+            open(STDOUT, '>&', $writer) or POSIX::_exit(126);
+        }
         open(STDERR, '>', "$tmp/stderr.$tag") or POSIX::_exit(126);
-        exec($nntpget, @options, '-u', $checkpoint, '127.0.0.1')
+        exec($nntpget, @options, '127.0.0.1')
           or POSIX::_exit(127);
     }
     my $status;
@@ -256,7 +276,7 @@ my $checkpoint = "$tmp/checkpoint";
 append($checkpoint, "start\n");
 utime($m0, $m0, $checkpoint) or die "cannot set checkpoint time: $!\n";
 
-my $plan = 22;
+my $plan = 24;
 print "1..$plan\n";
 
 # Run 1: a clean transfer.
@@ -424,3 +444,24 @@ for my $tag (qw(initial final abort)) {
         "$tag failure returns both retry IDs and keeps the checkpoint", $diag,
     );
 }
+
+# A failed retry write must end the run before another blocking stdin read.
+my ($pipe_status) = run_nntpget(undef, 'pipe', '-o');
+my $pipe_err = slurp("$tmp/stderr.pipe");
+check(
+    $pipe_status eq '1'
+      && $pipe_err =~ /436/
+      && $pipe_err =~ /cannot write to stdout/,
+    'a broken retry pipe stops nntpget without waiting for stdin EOF',
+    "status $pipe_status\n$pipe_err",
+);
+
+my ($verbose_status) = run_nntpget(undef, 'verbose', '-o', '-v');
+my $verbose_err = slurp("$tmp/stderr.verbose");
+check(
+    $verbose_status eq '1'
+      && $verbose_err =~ /cannot write to stdout/
+      && slurp("$tmp/local.verbose") eq "IHAVE $ids[0]\n",
+    'a broken verbose output pipe closes the unfinished offer',
+    "status $verbose_status\n$verbose_err",
+);

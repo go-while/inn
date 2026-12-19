@@ -514,8 +514,13 @@ main(int ac, char *av[])
             continue;
         }
 
-        if (Verbose)
+        if (Verbose) {
             notice("%s", mesgid);
+            if (ferror(stdout)) {
+                clean = false;
+                break;
+            }
+        }
 
         /* Read each line in the article and write it. */
         for (Error = false;;) {
@@ -534,7 +539,6 @@ main(int ac, char *av[])
                 /* Stop at once on a stdout write error (for example a reader
                    that closed the pipe); with SIGPIPE ignored the loop would
                    otherwise fetch and discard the rest of the list. */
-                syswarn("cannot write %s to stdout", mesgid);
                 Error = true;
                 break;
             }
@@ -590,17 +594,28 @@ main(int ac, char *av[])
         localclosed = true;
     }
 
-    /* Write the IDs still needed, and close the input.  Only when offering:
-       without -o stdout carries the article data, not retry IDs, and reading
-       the rest of the list (stdin, with no -f/-t/-u) could block on a producer
-       that keeps the pipe open after the output consumer has gone. */
-    if (Offer && !feof(F))
-        while (fgets(mesgid, sizeof mesgid, F) != NULL) {
+    /* Only -o writes retry IDs.  Flush each one before reading from a
+       possibly open-ended stdin, including the ID of the failed offer.
+       With SIGPIPE ignored, a failed write must stop the drain explicitly. */
+    if (Offer && !clean) {
+        while (!ferror(stdout)) {
+            if (F == stdin && fflush(stdout) == EOF)
+                break;
+            if (fgets(mesgid, sizeof mesgid, F) == NULL)
+                break;
             if ((p = strchr(mesgid, '\n')) != NULL)
                 *p = '\0';
-            printf("%s\n", mesgid);
+            if (printf("%s\n", mesgid) < 0)
+                break;
             STATgot++;
         }
+    }
+    /* Report output failures before closing the input or talking to either
+       server can change errno. */
+    if (ferror(stdout) || fflush(stdout) == EOF) {
+        syswarn("cannot write to stdout");
+        clean = false;
+    }
     if (ferror(F))
         clean = false;
     fclose(F);
@@ -610,14 +625,6 @@ main(int ac, char *av[])
     SITEquit(Remote);
     if (Offer && !localclosed)
         SITEquit(Local);
-
-    /* A write error on stdout (for example a full disk) loses article data
-       without any other sign, so report it and treat it as a failed
-       transfer. */
-    if (fflush(stdout) == EOF || ferror(stdout)) {
-        syswarn("cannot write to stdout");
-        clean = false;
-    }
 
     /* Update the timestamp file, but only after a fully successful transfer
        (see nntpget.pod).  A partial transfer must leave the checkpoint alone
