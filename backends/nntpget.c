@@ -69,7 +69,8 @@ static void Usage(const char *) __attribute__((__noreturn__));
 
 
 /*
-**  Read a line of input, with timeout.
+**  Read a line of input, with timeout.  On failure leave errno set for
+**  syswarn and sysdie, or clear it on EOF since there is no system error.
 */
 static bool
 SITEread(SITE *sp, char *start)
@@ -78,6 +79,7 @@ SITEread(SITE *sp, char *start)
     char *end;
     struct timeval t;
     fd_set rmask;
+    ssize_t count;
     int i;
     char c;
 
@@ -95,12 +97,18 @@ SITEread(SITE *sp, char *start)
                     goto Again;
                 return false;
             }
-            if (i == 0 || !FD_ISSET(sp->Rfd, &rmask)
-                || (sp->Count = read(sp->Rfd, sp->Buffer, sizeof sp->Buffer))
-                       < 0)
+            if (i == 0 || !FD_ISSET(sp->Rfd, &rmask)) {
+                errno = ETIMEDOUT;
                 return false;
-            if (sp->Count == 0)
+            }
+            count = read(sp->Rfd, sp->Buffer, sizeof sp->Buffer);
+            if (count < 0)
                 return false;
+            if (count == 0) {
+                errno = 0;
+                return false;
+            }
+            sp->Count = count;
             sp->bp = sp->Buffer;
         }
 

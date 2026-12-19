@@ -98,6 +98,7 @@ sub serve_remote {
         if ($line =~ /^mode\s+reader$/i) {
             print $c "200 reader mode\r\n";
         } elsif ($line =~ /^date$/i) {
+            return if $tag eq 'eof';
             if ($tag eq '4') {
                 # Run 4: the server does not implement DATE.
                 print $c "500 command not recognized\r\n";
@@ -276,7 +277,7 @@ my $checkpoint = "$tmp/checkpoint";
 append($checkpoint, "start\n");
 utime($m0, $m0, $checkpoint) or die "cannot set checkpoint time: $!\n";
 
-my $plan = 24;
+my $plan = 25;
 print "1..$plan\n";
 
 # Run 1: a clean transfer.
@@ -386,6 +387,17 @@ check(
     defined($mtime6) && $mtime6 == $t1,
     'trailing-text DATE run checkpoints the parsed server time',
     "mtime " . (defined($mtime6) ? $mtime6 : 'undef') . ", want $t1",
+);
+
+# A peer can close the connection without sending a DATE reply.
+my ($eof_status) = run_nntpget($checkpoint, 'eof');
+my $eof_err = slurp("$tmp/stderr.eof");
+check(
+    $eof_status eq '1'
+      && $eof_err =~ /cannot query the date from 127\.0\.0\.1$/m
+      && (stat $checkpoint)[9] == $t1,
+    'EOF at DATE reports the failed command without a stale system error',
+    "status $eof_status\n$eof_err",
 );
 
 # NNTPlocalopen uses a different transport without Unix domain sockets.
