@@ -324,17 +324,8 @@ main(int ac, char *av[])
         if (Groups == NULL)
             Groups = "*";
 
-        /* With -u, record a timestamp now, before NEWNEWS, as the checkpoint
-           for the next invocation (RFC 3977 7.5).  Using the server's own
-           clock (DATE) rather than this host's time at the end of the run
-           avoids clock skew and loses no article that arrives while this
-           transfer runs.  A server that does not implement DATE (500 or 501)
-           falls back to this host's clock captured here, before NEWNEWS: this
-           avoids advancing the checkpoint by the duration of the transfer, but
-           an article can still be missed if this host's clock is ahead of the
-           server's (news.pod and nntpget(8) note this).  An operational
-           failure fails the run rather than risk a checkpoint that skips
-           articles. */
+        /* Save the server time before NEWNEWS so the next run includes
+           articles that arrive during the transfer (RFC 3977 7.5). */
         if (Update) {
             if (!SITEwrite(Remote, "DATE", 4) || !SITEread(Remote, buff))
                 sysdie("cannot query the date from %s", Remote->Name);
