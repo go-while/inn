@@ -4,18 +4,8 @@
 # after a fully successful transfer and is preserved across a failed one, so
 # the next NEWNEWS resumes from the right point.
 #
-# nntpget always connects to the remote server on the NNTP port, so the fake
-# server is bound to 127.0.0.1:119 and the test is skipped where that port
-# cannot be bound (for example an unprivileged make check).  A scripted peer
-# on the IPv4 loopback address answers DATE, NEWNEWS and ARTICLE and records
-# the time argument of each NEWNEWS.  Three runs share the same checkpoint
-# file: a clean run, a run whose second article fails with 403, and a run that
-# only reveals the NEWNEWS time in use.  Three further runs each use their own
-# checkpoint: a server with no DATE (500), whose checkpoint must come from the
-# time read before NEWNEWS rather than the end of a slow transfer; a server
-# whose DATE reply carries an over-long timestamp, which must be rejected
-# rather than silently truncated to its first 14 digits; and a server whose
-# DATE reply has text after a valid timestamp, which must be accepted.
+# The test build takes the remote port from inn.conf.  The remote peer
+# records each NEWNEWS time and the local peer records the IHAVE exchange.
 
 use strict;
 use warnings;
@@ -26,39 +16,21 @@ use POSIX qw(strftime);
 
 $| = 1;
 
-# Locate the built nntpget binary.
-my $nntpget;
-for my $dir ('..', '../..', '.') {
-    if (-x "$dir/backends/nntpget") {
-        $nntpget = "$dir/backends/nntpget";
-        last;
-    }
-}
-if (!defined $nntpget) {
-    print "1..0 # skip cannot find backends/nntpget\n";
-    exit 0;
-}
+my $build = $ENV{C_TAP_BUILD} || (-d 'tests/clients' ? 'tests' : '.');
+my $nntpget = "$build/clients/nntpget-test";
+die "cannot find $nntpget\n" unless -x $nntpget;
 
-# nntpget connects to the remote server on the NNTP port with no way to
-# override it, so the fake server must own 127.0.0.1:119.
 my $sock = IO::Socket::INET->new(
     LocalAddr => '127.0.0.1',
-    LocalPort => 119,
+    LocalPort => 0,
     Listen    => 5,
     Proto     => 'tcp',
-    ReuseAddr => 1,
-);
-if (!$sock) {
-    print "1..0 # skip cannot bind 127.0.0.1:119"
-      . " (need privilege for the NNTP port)\n";
-    exit 0;
-}
-
+) or die "cannot listen on 127.0.0.1: $!\n";
+my $port = $sock->sockport;
 my $tmp = tempdir(CLEANUP => 1);
+my $user = getpwuid(POSIX::getuid());
+my $group = getgrgid(POSIX::getgid());
 
-# A minimal inn.conf.  innconf_validate requires domain, mta, hismethod and
-# pathnews; with enableoverview false no ovmethod is needed.  nntpget needs a
-# writable pathtmp for its Message-ID list and (without -o) opens no history.
 open(my $conf, '>', "$tmp/inn.conf")
   or die "cannot write $tmp/inn.conf: $!\n";
 print {$conf} <<"EOF";
@@ -67,8 +39,13 @@ mta:             "/usr/sbin/sendmail -oi -oem %s"
 hismethod:       hisv6
 enableoverview:  false
 server:          127.0.0.1
-pathnews:        $tmp
-pathtmp:         $tmp
+port:            $port
+pathnews:        "$tmp"
+pathtmp:         "$tmp"
+pathrun:         "$tmp"
+pathhistory:     "$tmp"
+runasuser:       "$user"
+runasgroup:      "$group"
 EOF
 close($conf) or die "cannot write $tmp/inn.conf: $!\n";
 $ENV{INNCONF} = "$tmp/inn.conf";
@@ -114,44 +91,45 @@ sub send_article {
     return;
 }
 
-# Handle one connection.  $conn is the 1-based connection (run) number.
-sub serve_one {
-    my ($c, $conn) = @_;
+sub serve_remote {
+    my ($c, $tag) = @_;
     print $c "200 nntpget test server ready\r\n";
     while (defined(my $line = getcmd($c))) {
         if ($line =~ /^mode\s+reader$/i) {
             print $c "200 reader mode\r\n";
         } elsif ($line =~ /^date$/i) {
-            if ($conn == 4) {
+            if ($tag eq '4') {
                 # Run 4: the server does not implement DATE.
                 print $c "500 command not recognized\r\n";
-            } elsif ($conn == 5) {
+            } elsif ($tag eq '5') {
                 # Run 5: a timestamp token longer than the 14 digits RFC 3977
                 # allows, whose first 14 digits are a valid date.
                 print $c '111 ' . $date_cmd->($t1) . "99\r\n";
-            } elsif ($conn == 6) {
+            } elsif ($tag eq '6') {
                 # Run 6: a valid 14-digit timestamp followed by text, which
                 # the client must accept, using only the timestamp.
                 print $c '111 ' . $date_cmd->($t1) . " GMT\r\n";
             } else {
-                my $t = $conn == 2 ? $t2 : $t1;
+                my $t = $tag eq '2' ? $t2 : $t1;
                 print $c '111 ' . $date_cmd->($t) . "\r\n";
             }
         } elsif ($line =~ /^newnews\s+\S+\s+(.+)$/i) {
             append("$tmp/newnews", "$1\n");
-            # Run 4 stalls here so that the clock nntpget read before sending
-            # NEWNEWS is well before the end of the transfer; a checkpoint
-            # taken at write time would differ by this delay.
-            sleep(5) if $conn == 4;
+            # Cross a second boundary after receiving NEWNEWS so that a
+            # checkpoint taken at write time will be too late.
+            if ($tag eq '4') {
+                append("$tmp/received", time . "\n");
+                sleep 1;
+            }
             print $c "230 list of new articles follows\r\n";
             # The third run only needs to reveal the NEWNEWS time in use.
-            if ($conn != 3) {
+            if ($tag ne '3') {
                 print $c "$_\r\n" for @ids;
             }
             print $c ".\r\n";
         } elsif ($line =~ /^article\s+(\S+)$/i) {
             my $id = $1;
-            if ($conn == 2 && $id eq $ids[1]) {
+            if (($tag eq '2' && $id eq $ids[1]) || $tag eq 'abort') {
                 print $c "403 archive server unavailable\r\n";
             } else {
                 send_article($c, $id);
@@ -166,44 +144,66 @@ sub serve_one {
     return;
 }
 
-my @children;
-my $pid = fork;
-die "cannot fork: $!\n" unless defined $pid;
-if ($pid == 0) {
-    $SIG{PIPE} = 'IGNORE';
-    my $conn = 0;
-    while (my $c = $sock->accept) {
-        $c->autoflush(1);
-        $conn++;
-        serve_one($c, $conn);
-        close($c);
+# Record the whole exchange, including any QUIT sent as article data.
+sub serve_local {
+    my ($c, $tag) = @_;
+    print $c "200 local server ready\r\n";
+    while (defined(my $line = getcmd($c))) {
+        append("$tmp/local.$tag", "$line\n");
+        if ($line =~ /^IHAVE /) {
+            print $c (
+                $tag eq 'initial' ? "436 try later\r\n" : "335 send it\r\n");
+        } elsif ($line eq '.') {
+            print $c (
+                $tag eq 'final'
+                ? "403 unavailable\r\n"
+                : "235 accepted\r\n"
+            );
+        } elsif ($line eq 'QUIT') {
+            print $c "205 closing connection\r\n";
+            return;
+        }
     }
-    POSIX::_exit(0);
-}
-close($sock);
-push(@children, $pid);
-
-END {
-    local $?;
-    kill('TERM', @children) if @children;
-    waitpid($_, 0) for @children;
+    return;
 }
 
-# Run nntpget once against the checkpoint file, killing it after 60 seconds.
-# Returns (exit status or 'timeout', stdout).
+# Give each invocation its own peers so a failed connection cannot shift
+# subsequent tests to a different script.
+sub start_peer {
+    my ($listener, $handler, $tag) = @_;
+    my $pid = fork;
+    die "cannot fork: $!\n" unless defined $pid;
+    if ($pid == 0) {
+        $SIG{PIPE} = 'IGNORE';
+        alarm 30;
+        my $c = $listener->accept or POSIX::_exit(1);
+        $c->autoflush(1);
+        $handler->($c, $tag);
+        close($c);
+        POSIX::_exit(0);
+    }
+    return $pid;
+}
+
+my $local;
+
 sub run_nntpget {
-    my ($checkpoint, $tag) = @_;
+    my ($checkpoint, $tag, @options) = @_;
     my $out = "$tmp/stdout.$tag";
+    my @peers = (start_peer($sock, \&serve_remote, $tag));
+    if (grep { $_ eq '-o' } @options) {
+        push(@peers, start_peer($local, \&serve_local, $tag));
+    }
     my $kid = fork;
     die "cannot fork: $!\n" unless defined $kid;
     if ($kid == 0) {
         open(STDOUT, '>', $out) or POSIX::_exit(126);
         open(STDERR, '>', "$tmp/stderr.$tag") or POSIX::_exit(126);
-        exec($nntpget, '-u', $checkpoint, '127.0.0.1')
+        exec($nntpget, @options, '-u', $checkpoint, '127.0.0.1')
           or POSIX::_exit(127);
     }
     my $status;
-    for (1 .. 600) {
+    for (1 .. 200) {
         last
           if waitpid($kid, POSIX::WNOHANG()) == $kid
           and defined($status = $?);
@@ -214,10 +214,16 @@ sub run_nntpget {
     if (!defined $status) {
         kill('KILL', $kid);
         waitpid($kid, 0);
-        return ('timeout', '');
     }
-    return (($status & 127) ? 'signal ' . ($status & 127) : $status >> 8,
-        slurp($out));
+    for my $peer (@peers) {
+        waitpid($peer, 0) == $peer && $? == 0
+          or die "peer failed on run $tag (status $?)\n";
+    }
+    return ('timeout', '') unless defined $status;
+    return (
+        ($status & 127) ? 'signal ' . ($status & 127) : $status >> 8,
+        slurp($out),
+    );
 }
 
 sub slurp {
@@ -235,6 +241,7 @@ sub has_bare_id {
 }
 
 my $n = 0;
+
 sub check {
     my ($ok, $name, $diag) = @_;
     $n++;
@@ -249,61 +256,81 @@ my $checkpoint = "$tmp/checkpoint";
 append($checkpoint, "start\n");
 utime($m0, $m0, $checkpoint) or die "cannot set checkpoint time: $!\n";
 
-print "1..16\n";
+my $plan = 22;
+print "1..$plan\n";
 
 # Run 1: a clean transfer.
 my ($st1, $out1) = run_nntpget($checkpoint, 1);
 my $err1 = slurp("$tmp/stderr.1");
 check($st1 eq '0', 'clean run exits 0', "status $st1\nstderr: $err1");
 my $mtime1 = (stat $checkpoint)[9];
-check(defined($mtime1) && $mtime1 == $t1,
+check(
+    defined($mtime1) && $mtime1 == $t1,
     'clean run advances the checkpoint to the server time',
-    "mtime " . (defined($mtime1) ? $mtime1 : 'undef') . ", want $t1");
-check(index($out1, "Body of $ids[0].") >= 0
+    "mtime " . (defined($mtime1) ? $mtime1 : 'undef') . ", want $t1",
+);
+check(
+    index($out1, "Body of $ids[0].") >= 0
       && index($out1, "Body of $ids[1].") >= 0,
-    'clean run writes both article bodies to stdout', $out1);
-check(!has_bare_id($out1, $ids[0]) && !has_bare_id($out1, $ids[1]),
-    'clean run writes no bare Message-ID among the article data', $out1);
+    'clean run writes both article bodies to stdout', $out1,
+);
+check(
+    !has_bare_id($out1, $ids[0]) && !has_bare_id($out1, $ids[1]),
+    'clean run writes no bare Message-ID among the article data', $out1,
+);
 
 # Run 2: the second article fails with 403.
 my ($st2, $out2) = run_nntpget($checkpoint, 2);
 my $err2 = slurp("$tmp/stderr.2");
 check($st2 eq '1', 'failed run exits 1', "status $st2\nstderr: $err2");
 my $mtime2 = (stat $checkpoint)[9];
-check(defined($mtime2) && $mtime2 == $t1,
+check(
+    defined($mtime2) && $mtime2 == $t1,
     'failed run leaves the checkpoint unchanged',
-    "mtime " . (defined($mtime2) ? $mtime2 : 'undef') . ", want $t1");
-check(index($out2, "Body of $ids[0].") >= 0
+    "mtime " . (defined($mtime2) ? $mtime2 : 'undef') . ", want $t1",
+);
+check(
+    index($out2, "Body of $ids[0].") >= 0
       && !has_bare_id($out2, $ids[1]),
-    'failed run writes no bare retry Message-ID to stdout', $out2);
+    'failed run writes no bare retry Message-ID to stdout', $out2,
+);
 
 # Run 3: reveal the NEWNEWS time now in use.
-run_nntpget($checkpoint, 3);
+my ($st3) = run_nntpget($checkpoint, 3);
 my @newnews = split(/\n/, slurp("$tmp/newnews"));
-check(@newnews >= 3
+check(
+    $st3 eq '0'
+      && @newnews == 3
       && $newnews[1] eq $since->($t1)
       && $newnews[2] eq $since->($t1),
     'NEWNEWS resumes from the stored server time after success and failure',
-    join("\n", 'NEWNEWS since:', @newnews, 'want ' . $since->($t1)));
+    join(
+        "\n", "status $st3", 'NEWNEWS since:', @newnews,
+        'want ' . $since->($t1),
+    ),
+);
 
-# Run 4: the server does not implement DATE.  nntpget must fall back to this
-# host's clock read before NEWNEWS, so with a deliberately slow transfer the
-# checkpoint is stamped near the start, not at the end of the write.
+# Run 4: without DATE, save the local time before NEWNEWS.
 my $checkpoint4 = "$tmp/checkpoint4";
 append($checkpoint4, "start\n");
 utime($m0, $m0, $checkpoint4) or die "cannot set checkpoint time: $!\n";
 my $start4 = time;
 my ($st4, undef) = run_nntpget($checkpoint4, 4);
-my $end4 = time;
+my $received = slurp("$tmp/received");
 my $err4 = slurp("$tmp/stderr.4");
 check($st4 eq '0', 'no-DATE run exits 0', "status $st4\nstderr: $err4");
-check(index($err4, 'does not support DATE') >= 0,
-    'no-DATE run warns that the checkpoint uses local time', $err4);
+check(
+    index($err4, 'does not support DATE') >= 0,
+    'no-DATE run warns that the checkpoint uses local time', $err4,
+);
 my $mtime4 = (stat $checkpoint4)[9];
-check(defined($mtime4) && $mtime4 >= $start4 - 1 && $mtime4 <= $end4 - 3,
+check(
+    defined($mtime4) && $mtime4 >= $start4 && $mtime4 <= $received,
     'no-DATE run checkpoints the time read before NEWNEWS, not the write time',
-    "mtime " . (defined($mtime4) ? $mtime4 : 'undef')
-      . ", start $start4, end $end4");
+    "mtime "
+      . (defined($mtime4) ? $mtime4 : 'undef')
+      . ", start $start4, NEWNEWS received $received",
+);
 
 # Run 5: the server's DATE reply carries a timestamp longer than 14 digits.
 # nntpget must reject it rather than keep the first 14 digits, so the run fails
@@ -314,12 +341,16 @@ utime($m0, $m0, $checkpoint5) or die "cannot set checkpoint time: $!\n";
 my ($st5, undef) = run_nntpget($checkpoint5, 5);
 my $err5 = slurp("$tmp/stderr.5");
 check($st5 eq '1', 'over-long DATE run exits 1', "status $st5\nstderr: $err5");
-check(index($err5, 'malformed DATE') >= 0,
-    'over-long DATE run reports a malformed DATE response', $err5);
+check(
+    index($err5, 'malformed DATE') >= 0,
+    'over-long DATE run reports a malformed DATE response', $err5,
+);
 my $mtime5 = (stat $checkpoint5)[9];
-check(defined($mtime5) && $mtime5 == $m0,
+check(
+    defined($mtime5) && $mtime5 == $m0,
     'over-long DATE run leaves the checkpoint unchanged',
-    "mtime " . (defined($mtime5) ? $mtime5 : 'undef') . ", want $m0");
+    "mtime " . (defined($mtime5) ? $mtime5 : 'undef') . ", want $m0",
+);
 
 # Run 6: the DATE reply is a valid 14-digit timestamp followed by text.
 # nntpget must use the timestamp and ignore the trailing text, so the run
@@ -331,6 +362,65 @@ my ($st6, undef) = run_nntpget($checkpoint6, 6);
 my $err6 = slurp("$tmp/stderr.6");
 check($st6 eq '0', 'trailing-text run exits 0', "status $st6\nstderr: $err6");
 my $mtime6 = (stat $checkpoint6)[9];
-check(defined($mtime6) && $mtime6 == $t1,
+check(
+    defined($mtime6) && $mtime6 == $t1,
     'trailing-text DATE run checkpoints the parsed server time',
-    "mtime " . (defined($mtime6) ? $mtime6 : 'undef') . ", want $t1");
+    "mtime " . (defined($mtime6) ? $mtime6 : 'undef') . ", want $t1",
+);
+
+# NNTPlocalopen uses a different transport without Unix domain sockets.
+if (slurp("$build/../include/config.h")
+    !~ /^#define HAVE_UNIX_DOMAIN_SOCKETS 1/m)
+{
+    while ($n < $plan) {
+        $n++;
+        print "ok $n # skip no Unix domain sockets\n";
+    }
+    exit 0;
+}
+require IO::Socket::UNIX;
+
+# Use an empty hisv6 database so both articles are offered to the local peer.
+append("$tmp/history", '');
+system("$build/../expire/makedbz", '-o', '-s', '10') == 0
+  or die "cannot create the history indexes\n";
+$local = IO::Socket::UNIX->new(
+    Local  => "$tmp/nntpin",
+    Listen => 5,
+) or die "cannot listen on $tmp/nntpin: $!\n";
+
+for my $tag (qw(initial final abort)) {
+    my $offers = "$tmp/offers.$tag";
+    append($offers, "start\n");
+    utime($m0, $m0, $offers) or die "cannot set checkpoint time: $!\n";
+    my ($status, $out) = run_nntpget($offers, $tag, '-o');
+    my $commands = slurp("$tmp/local.$tag");
+    my $err = slurp("$tmp/stderr.$tag");
+    my $diag = "status $status\n$commands$out$err";
+    my $exchange = "IHAVE $ids[0]\n";
+
+    if ($tag eq 'initial') {
+        check(
+            $commands eq $exchange . "QUIT\n" && $err =~ /436/,
+            'initial IHAVE deferral stops further offers', $diag,
+        );
+    } elsif ($tag eq 'final') {
+        check(
+            index($commands, "Body of $ids[0].\n.\nQUIT\n") >= 0
+              && $err =~ /403/,
+            'final IHAVE failure stops further offers', $diag,
+        );
+    } else {
+        check(
+            $commands eq $exchange && $err =~ /403/,
+            'failed ARTICLE closes an unfinished offer without QUIT', $diag,
+        );
+    }
+    check(
+        $status eq '1'
+          && $out eq "$ids[0]\n$ids[1]\n"
+          && (stat $offers)[9] == $m0
+          && slurp($offers) eq "start\n",
+        "$tag failure returns both retry IDs and keeps the checkpoint", $diag,
+    );
+}
