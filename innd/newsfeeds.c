@@ -524,6 +524,7 @@ SITEparseone(char *Entry, SITE *sp, char *subbed, char *poison)
     for (save = argv = CommaSplit(f3); (p = *argv++) != NULL;)
         switch (*p) {
         default:
+            free(save);
             return "unknown field 3 flag";
         case '\0':
             break;
@@ -539,6 +540,7 @@ SITEparseone(char *Entry, SITE *sp, char *subbed, char *poison)
             while (*++p)
                 switch (*p) {
                 default:
+                    free(save);
                     return "unknown A param in field 3";
                 case 'c':
                     sp->IgnoreControl = true;
@@ -586,10 +588,11 @@ SITEparseone(char *Entry, SITE *sp, char *subbed, char *poison)
                 sp->Crosscount = 2;
             break;
         case 'F':
-            if (*++p == '\0')
+            if (*++p == '\0') {
+                free(save);
                 return "missing file name for F param in field 3";
-            else
-                sp->SpoolName = concatpath(innconf->pathoutgoing, p);
+            }
+            sp->SpoolName = concatpath(innconf->pathoutgoing, p);
             break;
         case 'G':
             if (*++p && isdigit((unsigned char) *p))
@@ -611,6 +614,7 @@ SITEparseone(char *Entry, SITE *sp, char *subbed, char *poison)
             while (*++p)
                 switch (*p) {
                 default:
+                    free(save);
                     return "unknown N param in field 3";
                 case 'm':
                     JustModerated = true;
@@ -621,8 +625,10 @@ SITEparseone(char *Entry, SITE *sp, char *subbed, char *poison)
                 }
             break;
         case 'O':
-            if (*++p == '\0')
+            if (*++p == '\0') {
+                free(save);
                 return "missing originator name for O param in field 3";
+            }
             sp->Originator = SlashSplit(p);
             break;
         case 'P':
@@ -643,6 +649,7 @@ SITEparseone(char *Entry, SITE *sp, char *subbed, char *poison)
             if ((u = strchr(p, '_')) != NULL) {
                 if (sscanf(u + 1, "%u", &hf->offset) != 1 || hf->offset > 12) {
                     free(hf);
+                    free(save);
                     return "invalid hash offset for Q param in field 3";
                 }
             } else {
@@ -653,11 +660,13 @@ SITEparseone(char *Entry, SITE *sp, char *subbed, char *poison)
             } else if (sscanf(p, "%u-%u/%u", &hf->begin, &hf->end, &hf->mod)
                        != 3) {
                 free(hf);
+                free(save);
                 return "hash not in x/z or x-y/z format for Q param in field "
                        "3";
             }
             if (hf->begin > hf->end || hf->end > hf->mod) {
                 free(hf);
+                free(save);
                 return "incorrect hash values for Q param in field 3";
             }
             hf->next = sp->HashFeedList;
@@ -670,6 +679,7 @@ SITEparseone(char *Entry, SITE *sp, char *subbed, char *poison)
         case 'T':
             switch (*++p) {
             default:
+                free(save);
                 return "unknown T param in field 3";
             case 'c':
                 sp->Type = FTchannel;
@@ -701,6 +711,7 @@ SITEparseone(char *Entry, SITE *sp, char *subbed, char *poison)
             for (i = 0; *++p && i < FEED_MAXFLAGS;) {
                 switch (*p) {
                 default:
+                    free(save);
                     return "unknown W param in field 3";
                 case FEED_FNLNAMES: /* Funnel feed names */
                     sp->FNLwantsnames = true;
@@ -736,8 +747,10 @@ SITEparseone(char *Entry, SITE *sp, char *subbed, char *poison)
                 }
                 sp->FileFlags[i++] = *p;
             }
-            if (*p)
+            if (*p) {
+                free(save);
                 return "too many W param values";
+            }
             sp->FileFlags[i] = '\0';
             break;
         }
