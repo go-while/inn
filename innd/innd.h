@@ -673,6 +673,7 @@ EXTERN NEWSGROUP **GroupPointers;
 EXTERN NEWSGROUP *Groups;
 extern OPERATINGMODE Mode;
 EXTERN volatile sig_atomic_t GotTerminate;
+EXTERN volatile sig_atomic_t GotUsr1;
 EXTERN SITE *Sites;
 EXTERN SITE ME;
 EXTERN struct timeval TimeOut;
@@ -794,6 +795,8 @@ extern void ICDwrite(void);
 extern void ICDwriteactive(void);
 
 extern void CCclose(void);
+extern int CCfd(void);
+extern void CCresetup(void);
 extern void CCsetup(void);
 
 extern void KEYgenerate(HDRCONTENT *, const char *, size_t);
