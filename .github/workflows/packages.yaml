@@ -11,6 +11,8 @@ name: packages
 
 "on":
   workflow_dispatch:
+  push:
+    branches: [ci-packages-trial]
   workflow_run:
     workflows: [snapshots]
     types: [completed]
@@ -23,6 +25,7 @@ jobs:
     name: ${{ matrix.image }}
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'push' ||
       (github.repository == 'InterNetNews/inn' &&
        github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-latest
