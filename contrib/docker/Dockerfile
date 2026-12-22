@@ -10,7 +10,7 @@ FROM ${DEBIAN} AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         autoconf automake bison ca-certificates flex gcc libtool make \
-        libdb5.3-dev libperl-dev libsqlite3-dev libssl-dev zlib1g-dev perl \
+        libdb5.3-dev libperl-dev libsqlite3-dev libssl-dev zlib1g-dev perl python3-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
@@ -18,7 +18,7 @@ RUN ./autogen \
     && ./configure --prefix=/usr/local/news \
         --with-news-user=news --with-news-group=news \
         --with-sendmail=/usr/sbin/sendmail \
-        --with-perl --with-openssl --with-sqlite3 \
+        --with-perl --with-python --with-openssl --with-sqlite3 \
     && make -j"$(nproc)" \
     && make install
 # The runtime image installs the packages of the shared libraries INN links to.
