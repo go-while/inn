@@ -12,6 +12,17 @@ docker run -d --name inn --hostname news.example.com \
 
 A reader on the same machine can then connect to port 1119.
 
+## Building the stable branch
+
+To build INN 2.7 instead, start from a clean checkout and copy these files from
+`main`:
+
+```sh
+git checkout 2.7
+git checkout origin/main -- contrib/docker
+docker build -f contrib/docker/Dockerfile -t inn .
+```
+
 ## Configuration
 
 | Variable | Effect |
