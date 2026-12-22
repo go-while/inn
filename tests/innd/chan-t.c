@@ -103,7 +103,7 @@ main(void)
     int fd;
     CHANNEL *cp;
 
-    test_init(48);
+    test_init(52);
     initialize();
     message_handlers_notice(0);
 
@@ -200,8 +200,8 @@ reader(CHANNEL *cp)
     SCHANwakeup(&Now);
 }
 
-/* Exercise NCproc through its normal reader.  Four consumed bytes precede
-   the retained data, and one more byte arrives before compaction. */
+/* Exercise NCproc through its normal reader.  Eight consumed bytes precede
+   a retained partial article smaller than the movement threshold. */
 static void
 test_compaction(void)
 {
@@ -214,9 +214,9 @@ test_compaction(void)
         sysdie("cannot create pipe");
     cp = NCcreate(fds[0], false, true);
     cp->State = CSgetbody;
-    memcpy(cp->In.data, "skipbody", 8);
-    cp->In.used = 8;
-    cp->Start = 4;
+    memcpy(cp->In.data, "consumedbody", 12);
+    cp->In.used = 12;
+    cp->Start = 8;
     cp->Next = cp->In.used;
     cp->Data.CurHeader = cp->Data.Body = cp->Start;
     cp->Data.HdrContent[HDR__SUBJECT].Value = cp->In.data + cp->Start;
@@ -224,7 +224,7 @@ test_compaction(void)
     end = cp->In.data + cp->In.used + 1;
     cp->Data.BytesHeader = end;
     cp->Data.HdrContent[HDR__ORGANIZATION].Value = end;
-    innconf->datamovethreshold = 1;
+    innconf->datamovethreshold = 6;
 
     if (write(fds[1], "!", 1) != 1)
         sysdie("cannot write to pipe");
@@ -247,6 +247,43 @@ send_input(CHANNEL *cp, int fd, const char *input)
     if (xwrite(fd, input, strlen(input)) < 0)
         sysdie("cannot send channel input");
     cp->Reader(cp);
+}
+
+/* Accepted-byte totals must not bypass the buffer movement threshold. */
+static void
+test_compaction_totals(void)
+{
+    CHANNEL *cp;
+    int fds[2], i;
+    unsigned long threshold = innconf->datamovethreshold;
+    unsigned long maxartsize = innconf->maxartsize;
+
+    innconf->datamovethreshold = 6;
+    innconf->maxartsize = 1024;
+    for (i = 0; i < 2; i++) {
+        if (pipe(fds) < 0)
+            sysdie("cannot create pipe");
+        cp = NCcreate(fds[0], false, true);
+        cp->State = CSgetbody;
+        cp->Size = i == 0 ? 0 : 2048;
+        memcpy(cp->In.data, "skipbody", 8);
+        cp->In.used = 8;
+        cp->Start = 4;
+        cp->Next = cp->In.used;
+        ARTprepare(cp);
+
+        send_input(cp, fds[1], "!");
+        ok(47 + 2 * i, cp->Start == 4 && cp->Next == 9 && cp->In.used == 9
+                           && memcmp(cp->In.data, "skipbody!", 9) == 0);
+        send_input(cp, fds[1], "!!");
+        ok(48 + 2 * i, cp->Start == 0 && cp->Next == 7 && cp->In.used == 7
+                           && memcmp(cp->In.data, "body!!!", 7) == 0);
+
+        close(fds[1]);
+        cp->Reader(cp);
+    }
+    innconf->datamovethreshold = threshold;
+    innconf->maxartsize = maxartsize;
 }
 
 /* The stored size belongs only to the batch currently being received. */
@@ -328,8 +365,8 @@ check_reuse(CHANNEL *cp)
     FD_ZERO(&writes);
     if (feed_wait(fd + 1, &reads, &writes, NULL, &timeout) < 0)
         sysdie("cannot check pipe readiness");
-    ok(47, !FD_ISSET(sleeper, &reads));
-    ok(48, !FD_ISSET(fd, &reads));
+    ok(51, !FD_ISSET(sleeper, &reads));
+    ok(52, !FD_ISSET(fd, &reads));
     feed_forget(sleeper);
     feed_forget(fd);
     close(sleeper);
@@ -365,6 +402,7 @@ wakeup(CHANNEL *cp)
     Now.tv_sec += 3600;
     STATUSmainloophook();
     ok(46, unlink(status_file) < 0 && errno == ENOENT);
+    test_compaction_totals();
 
     /* Both readers are ready on the next pass, in descriptor order. */
     message_handlers_warn(0);

@@ -443,6 +443,15 @@ for B<nnrpd>.
 
 =item *
 
+Sites using tradspool, particularly with I<xrefslave> enabled, may need
+to clean up links created by earlier versions from malformed secondary
+Xref entries (those after the first entry).  These entries are now
+skipped when creating or cancelling crosspost links, as well as during
+delayed removal.  Cancellation still removes the primary file using its
+storage token.
+
+=item *
+
 INN can now be built with GNU B<make>, B<bmake>, or OpenBSD B<make>.
 On FreeBSD, NetBSD, and OpenBSD, B<configure> selects the system
 B<make> by default.  To use GNU make there, run C<MAKE=gmake ./configure>
@@ -576,6 +585,12 @@ before upgrading.
 
 =item *
 
+B<nnrpd> now grows its array of nonstandard headers when a Perl posting
+filter adds headers or requests header rewriting.  These operations
+could previously write beyond the allocated array.
+
+=item *
+
 B<innfeed>, B<nnrpd>, B<ovsqlite-server>, B<makehistory>, B<makedbz>,
 B<expireover>, B<expirectl>, B<sm>, B<tdx-util> and B<tinyleaf> now apply
 INN's configured umask when invoked directly, rather than relying on a parent
@@ -606,6 +621,12 @@ during shutdown.  If C<filter_art>, C<filter_messageid> or C<filter_mode>
 raises an uncaught exception, B<innd> logs it and disables Python filtering.
 As with Perl filters, the article or offer that triggered the exception
 continues through the remaining checks.
+
+=item *
+
+B<nnrpd> now releases header strings created by an embedded Perl posting
+filter before processing the next POST.  Repeated posts in one reader
+session no longer accumulate these strings.
 
 =item *
 
@@ -703,6 +724,12 @@ beyond the configured article-size limit.
 
 =item *
 
+B<innd> now reclaims consumed input while receiving a stream of small
+rejected articles.  Previously, if each read left a partial article
+buffered, the input buffer could grow for the lifetime of the connection.
+
+=item *
+
 B<innd> no longer tries to remember an oversized article in history when the
 article ends after the server has been paused or throttled.  History is closed
 by then, so the attempt logged a write error and counted an I/O error.
@@ -777,6 +804,17 @@ Existing readers can still send requests during that time.
 The ovdb overview method now clears the padding in new overview record
 headers.  The padding could previously contain bytes from earlier heap
 allocations.
+
+=item *
+
+Fixed a buffer overflow when constructing long overview records with
+large article numbers on 64-bit systems.  This could be triggered by an
+Xref header field from a feeding peer when I<xrefslave> is enabled.
+
+=item *
+
+Fixed a one-byte buffer overflow in overview generation when the group
+list in an Xref header field was exactly 8192 bytes long.
 
 =item *
 
@@ -896,6 +934,27 @@ resolver or default identity.
 Fixed a memory leak in B<archive> when B<-c> processed a crossposted article
 for more than one matching newsgroup.  It leaked one path for each matching
 newsgroup except the last.
+
+=item *
+
+B<archive> now warns about and skips malformed Xref entries that could
+write articles outside the archive directory.  Such entries can remain
+in articles received from a feeding peer when I<xrefslave> is enabled.
+Valid entries in the same article are still archived.
+
+=item *
+
+Delayed removal of tradspool articles now validates Xref entries before
+passing file names to B<fastrm>, preventing removal outside the article
+spool.  Malformed entries are skipped with a warning.  Article numbers
+with leading zeros are converted to the names used during storage so
+that the files are removed correctly.  This affects sites using
+I<delayrm>, particularly with I<xrefslave> enabled.
+
+When creating or cancelling crosspost links, tradspool applies the same
+validation to entries after the first (primary) Xref entry.  This
+prevents malformed or out-of-range numbers from creating links that
+delayed removal skips.  See L</Upgrading to 2.7.5> for existing links.
 
 =item *
 
@@ -1110,6 +1169,13 @@ B<c7unbatch> decodes) processes the last partial group of its input, bounds
 checks when processing B<ctlinnd> commands and an off-by-one check of channel
 descriptors in B<innd>, and various leaks in the external authentication
 helper of B<nnrpd>.
+
+=item *
+
+B<decode> now rejects malformed terminator counts that exceed the final
+block, which could otherwise include unrelated memory in its output.  It
+also handles an odd number of encoded characters without reading an
+uninitialized byte.
 
 =item *
 

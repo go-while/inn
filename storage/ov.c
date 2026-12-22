@@ -198,11 +198,13 @@ OVadd(TOKEN token, char *data, int len, time_t arrived, time_t expires)
     if ((xrefend = memchr(next, '\t', xreflen)) != NULL)
         xreflen = xrefend - next;
 
+    /* The buffers have room for xrefdatalen bytes of Xref data plus the
+     * terminating nul byte, as in the xrealloc() calls below. */
     if (xrefdatalen == 0) {
         xrefdatalen = BIG_BUFFER;
-        xrefdata = xmalloc(xrefdatalen);
+        xrefdata = xmalloc(xrefdatalen + 1);
         if (innconf->ovgrouppat != NULL)
-            patcheck = xmalloc(xrefdatalen);
+            patcheck = xmalloc(xrefdatalen + 1);
     }
     if (xreflen > xrefdatalen) {
         xrefdatalen = xreflen;
@@ -214,10 +216,12 @@ OVadd(TOKEN token, char *data, int len, time_t arrived, time_t expires)
         overdatalen = BIG_BUFFER;
         overdata = xmalloc(overdatalen);
     }
-    /* 20 digits is enough for the largest possible ARTNUM (unsigned long)
-     * printed by "%lu", plus one byte for the following tab. */
-    if (len + 21 > overdatalen) {
-        overdatalen = len + 21;
+    /* The overview data written below is made of the article number, a tab,
+     * the len bytes of data and a final CRLF.  20 digits is enough for the
+     * largest possible ARTNUM (unsigned long) printed by "%lu", which makes
+     * 20 + 1 + len + 2 bytes. */
+    if (len + 23 > overdatalen) {
+        overdatalen = len + 23;
         overdata = xrealloc(overdata, overdatalen);
     }
 

@@ -19,6 +19,7 @@ expire/fastrm-short
 expire/tombstone
 expire/tombstone-e2e
 expire/tombstone-hisexpire
+frontends/decode-bounds
 innd/artparse
 innd/chan
 innd/chanlimit
@@ -27,6 +28,7 @@ innd/discard
 innd/feedline
 innd/hooks
 innd/maxartsize
+innd/ncgrowth
 innd/newsfeeds
 innd/peer-limit
 innd/program-feed
@@ -112,6 +114,7 @@ nnrpd/accept
 nnrpd/auth-ext
 nnrpd/auth-program
 nnrpd/path-host
+nnrpd/post-header
 nnrpd/protocol
 nnrpd/rate
 nnrpd/tls
@@ -121,6 +124,8 @@ nnrpd/virtual-path
 overview/api
 overview/buffindexed
 overview/expire-hdr
+overview/ovadd
+overview/ovadd-pat
 overview/ovdb-retry
 overview/ovdb
 overview/ovdb-compress
@@ -145,6 +150,7 @@ storage/makedbz
 storage/makehistory
 storage/sm
 storage/token
+storage/tradspool
 storage/tradspool-artnum
 storage/tradspool-xpost
 util/convdate
