@@ -14,8 +14,11 @@ control/pgpverify-syslog
 control/pgpverify-tempfile
 control/sendme
 docs/pod
+expire/delayrm
+expire/delayrm-retry
 expire/expireover
 expire/fastrm-short
+expire/fastrm-unlink
 expire/tombstone
 expire/tombstone-e2e
 expire/tombstone-hisexpire
@@ -146,12 +149,15 @@ storage/archive-path
 storage/caf
 storage/cancel-tombstone
 storage/cnfs-refresh
+storage/delayrm
 storage/makedbz
 storage/makehistory
 storage/sm
+storage/timehash
 storage/token
 storage/tradspool
 storage/tradspool-artnum
+storage/tradspool-primary
 storage/tradspool-xpost
 util/convdate
 util/innbind

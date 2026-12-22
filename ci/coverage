@@ -41,7 +41,7 @@ for component in authprogs backends contrib control expire frontends \
         # innfeed/feed includes lib/feed-tls.c to check certificate errors.
         set -- "$@" tests/lib tests/innfeed
         ;;
-    innd | nnrpd)
+    expire | innd | nnrpd)
         # Some tests compile their own copies of these sources.
         set -- "$@" "tests/$component"
         ;;

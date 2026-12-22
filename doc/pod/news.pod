@@ -946,15 +946,64 @@ Valid entries in the same article are still archived.
 
 Delayed removal of tradspool articles now validates Xref entries before
 passing file names to B<fastrm>, preventing removal outside the article
-spool.  Malformed entries are skipped with a warning.  Article numbers
-with leading zeros are converted to the names used during storage so
-that the files are removed correctly.  This affects sites using
-I<delayrm>, particularly with I<xrefslave> enabled.
+spool.  Malformed secondary entries are skipped with a warning.
+Article numbers with leading zeros are converted to the names used
+during storage so that the files are removed correctly.  This affects
+sites using I<delayrm>, particularly with I<xrefslave> enabled.
 
 When creating or cancelling crosspost links, tradspool applies the same
 validation to entries after the first (primary) Xref entry.  This
 prevents malformed or out-of-range numbers from creating links that
 delayed removal skips.  See L</Upgrading to 2.7.5> for existing links.
+
+If the primary Xref entry is malformed, delayed removal now schedules
+cancellation by storage token.  This finds the existing primary file
+through the tradspool map and removes its valid crosspost links, instead
+of leaving the primary file behind.  Article acceptance and storage
+token mappings are unchanged.  This also handles existing articles
+that still have overview records from which to expire them.
+
+Cancellation also retains the primary article if a crosspost link cannot
+be removed, so a retry can find and remove the remaining links.
+
+=item *
+
+B<fastrm> now exits with an error if an article file cannot be unlinked.
+B<expirerm> retains the removal list and pending tombstones on that
+failure.  When B<news.daily> runs delayed removal, a failed list remains
+at I<pathlog>/expire.rm.I<pid>.  After correcting the cause, run
+B<expirerm> with the path to that file as the news user to retry the
+batch manually.  Files that are already absent are still ignored.
+
+B<expirerm> also now handles relative removal-list paths from the
+caller's working directory.  Previously, it could report success and
+promote tombstones without removing any files.
+
+=item *
+
+With I<expiretombstone> enabled, delayed removal no longer records an
+article as removed when its removal list was empty or incomplete.
+This prevents malformed Xref entries or storage initialization errors
+from causing history entries to be dropped while article files remain.
+
+B<expireover> also now checks the final flush and close of a delayed
+removal list.  Any write or close failure makes it exit with an error
+and discard the pending tombstone log, even if a prefix of the list
+was written successfully.  Processing that partial list can no longer
+promote tombstones for articles whose removal paths were lost.
+
+Removal paths are now flushed before committing each batch of overview
+deletions.  A write or flush failure stops expiry and preserves overview
+for the affected batch and later groups, so the remaining articles can
+be expired on a later run.  Previously the fallback tried to cancel
+articles through read-only storage, then dropped their overview even
+though their files remained.  See expireover(8) for retry instructions.
+
+=item *
+
+Fixed a memory leak when generating delayed-removal lists for timehash
+storage.  Memory use previously grew with each article scheduled for
+removal.
 
 =item *
 

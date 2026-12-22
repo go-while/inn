@@ -1078,8 +1078,12 @@ tests/e2e/tdx_test.go                 Tests of the tradindexed overview and tdx-
 tests/e2e/tdxutil_test.go             Tests of tdx-util
 tests/e2e/tls_test.go                 Tests of STARTTLS with nnrpd
 tests/expire                          Test suite for expire (Directory)
+tests/expire/delayrm-retry.t          Test expiry retry after removal-list errors
+tests/expire/delayrm-test.c           Inject removal-list errors in expireover
+tests/expire/delayrm.t                Test removal-list output failure handling
 tests/expire/expireover.t             Test overview expiry without history
 tests/expire/fastrm-short.t           Test fastrm at the QIO buffer boundary
+tests/expire/fastrm-unlink.t          Test failed path removal and batch retry
 tests/expire/tombstone-e2e.t          End-to-end tests for tombstone log
 tests/expire/tombstone-hisexpire-t.c  HISexpire integration test for tombstone
 tests/expire/tombstone-t.c            Tests for tombstone library
@@ -1229,11 +1233,14 @@ tests/storage/archive.t               Tests for backends/archive
 tests/storage/caf-t.c                 Tests for CAF file validation and cleaning
 tests/storage/cancel-tombstone-t.c    Tests for SMcanceltombstone
 tests/storage/cnfs-refresh-t.c        Tests for CNFS reader refresh timing
+tests/storage/delayrm-t.c             Test delayed-removal tombstone accounting
 tests/storage/makedbz.t               Tests for expire/makedbz
 tests/storage/makehistory.t           Tests for expire/makehistory
 tests/storage/sm.t                    Tests for frontends/sm
+tests/storage/timehash-t.c            Test timehash removal pathname ownership
 tests/storage/token-t.c               Tests for storage token conversion
 tests/storage/tradspool-artnum.t      Tests for tradspool article number range
+tests/storage/tradspool-primary.t    Test malformed primary Xref removal
 tests/storage/tradspool-t.c           Tests for tradspool storage method
 tests/storage/tradspool-xpost.t       Tests for tradspool crosspost rollback
 tests/tap                             Helper scripts for TAP (Directory)

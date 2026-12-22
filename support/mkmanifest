@@ -334,6 +334,7 @@ tests/clients/getlist-active
 tests/clients/nntpget-test
 tests/clients/server-list
 tests/docs/pod.t
+tests/expire/delayrm-test
 tests/expire/tombstone-hisexpire.t
 tests/expire/tombstone.t
 tests/innd/artparse.t
@@ -459,6 +460,8 @@ tests/storage/archive-path.t
 tests/storage/caf.t
 tests/storage/cancel-tombstone.t
 tests/storage/cnfs-refresh.t
+tests/storage/delayrm.t
+tests/storage/timehash.t
 tests/storage/token.t
 tests/storage/tradspool.t
 tests/util/innbind.t
