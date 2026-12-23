@@ -1,7 +1,7 @@
-# End-to-end protocol tests
+# End-to-end tests of feed TLS
 
-These tests run INN's programs as separate processes and talk to them over real
-TCP connections. They complement the TAP suite in `tests/`, which tests
+These tests run `innd` and `innfeed` as separate processes and talk to them over
+real TCP connections. They complement the TAP suite in `tests/`, which tests
 functions and libraries from the inside.
 
 Each test builds a throwaway INN site in a temporary directory: an `inn.conf`
@@ -20,32 +20,11 @@ needs the Go standard library:
   defer or reject articles, refuse streaming, drop the connection in the middle
   of a reply, send replies slowly, or behave like specific real-world servers.
 - `proc`: starts and stops `innd`, and prints its output when a test fails.
-- `conformance`: black-box RFC 3977, 4643 and 4644 checks against any NNTP
-  address, each on its own connection with the strict client.
 
 ## What is covered
 
 | test | INN programs | what it checks |
 |---|---|---|
-| `TestReaderGreeting` | innd, nnrpd | a connection from 127.0.0.1 goes to nnrpd: 200 greeting, CAPABILITIES |
-| `TestPostAndRead` | innd, nnrpd | POST, then GROUP, ARTICLE, HEAD, BODY, STAT, OVER, LISTGROUP, HDR and NEWNEWS on the result, with lines that need dot-stuffing |
-| `TestPeerIHAVE` | innd | IHAVE from a peer (127.0.0.2), duplicate offer gets 435 |
-| `TestPeerStreaming` | innd | MODE STREAM, pipelined CHECK and TAKETHIS, 438 and 439 for held articles |
-| `TestPeerSocketBuffers` | innd | innd's end of a peer connection keeps the kernel's socket buffers by default and gets `peerrcvbufsize` and `peersndbufsize` when set (#65; reads them with `ss -tm`, Linux only) |
-| `TestSIGTERMWhileIdle` | innd | an idle innd exits on SIGTERM |
-| `TestSIGTERMWhileBusy` | innd, Perl filter | a SIGTERM received while innd is busy in a slow `filter_art` takes effect once the filter returns, not at the next connection |
-| `TestSIGTERMUnderLoad` | innd | innd exits with status 0 on SIGTERM while peers and readers connect |
-| `TestFilterHeadPerl` | innd, Perl filter | `filter_art` gets the whole header in `$hdr{__HEAD__}` (#73), byte for byte, and can reject on a header field innd does not know (437, 439, syslog) |
-| `TestFilterHeadPython` | innd, Python filter | the same with `art['__HEAD__']`; skipped when innd was built without Python |
-| `TestConformanceReader` | innd, nnrpd | nntp-testkit's RFC 3977 checks against nnrpd with a strict client: greeting, CAPABILITIES, GROUP, LISTGROUP, NEXT/LAST, ARTICLE/HEAD/BODY/STAT, the 412/420/423/430 errors, LIST variants, OVER, DATE, HELP, QUIT, POST, and IHAVE with the `I` permission |
-| `TestConformanceReaderAuth` | innd, nnrpd, ckpasswd | the RFC 4643 AUTHINFO checks, then the reader checks after logging in |
-| `TestConformancePeer` | innd, nnrpd | the RFC 4644 and IHAVE checks against innd itself (127.0.0.1 listed as a streaming peer): MODE STREAM, pipelined CHECK, TAKETHIS, duplicates, malformed IHAVE; reader checks via MODE READER |
-| `TestAuthinfo` | innd, nnrpd, ckpasswd | AUTHINFO USER/PASS: 480 before, 481 for a wrong password, 281, then no AUTHINFO in CAPABILITIES and 502 for another (RFC 4643) |
-| `TestAuthProgramTimeout` | innd, nnrpd | an authenticator that writes nothing for `program_timeout` seconds (readers.conf, default 5) is killed and AUTHINFO gets 481; with a longer `program_timeout` a slow one succeeds (#131) |
-| `TestAcceptedSizeLongConnection` | innd | the "accepted size" innd logs when a feed closes equals the sum of the articles' `:bytes` after about 40 MB in one connection (#366; reads the journal, skipped without access) |
-| `TestStartTLS` | innd, nnrpd | STARTTLS: 382, TLS with the site's certificate, no STARTTLS in CAPABILITIES afterwards, reading and posting over TLS, 502 for a second STARTTLS (RFC 4642) |
-| `TestAuthinfoRequiresTLS` | innd, nnrpd, ckpasswd | with `require_encryption`, AUTHINFO gets 483 before STARTTLS and works after it |
-| `TestStartTLSWithoutCertificate` | innd, nnrpd | without a certificate, STARTTLS gets 580 and the connection goes on without TLS |
 | `TestFeedTLSPeer` | innd, nnrpd | feedtlsport: a peer that verifies the certificate gets 200 over TLS 1.2 or later, feeds with IHAVE, CHECK and TAKETHIS; nnrpd serves the articles; MODE READER gets 501 there and the feed goes on |
 | `TestFeedTLSOldVersionRefused` | innd | feedtlsport refuses a client limited to TLS 1.1 with a protocol version alert and goes on serving; a subtest records whether the system OpenSSL refuses TLS 1.1 on its own |
 | `TestFeedTLSPlaintextRefused` | innd | plaintext NNTP on feedtlsport gets no plaintext reply and is closed; TLS on the plain port fails; the plain port keeps serving |
@@ -74,26 +53,6 @@ needs the Go standard library:
 | `TestFeedTLSInnfeedRejectedReload` | innd, innfeed | after SIGHUP with a non-boolean `tls`, innfeed writes to the reopened log and delivers to the original peer |
 | `TestFeedTLSInnfeedNamedTLS` | innd, innfeed | a group and a peer named tls are accepted by `innfeed -C` and fed |
 | `TestFeedTLSRefusedWithoutBuild` | innd, innfeed | without feed TLS built, innd refuses feedtlsport and innfeed refuses `tls: true`; skipped when it is built |
-| `TestCompress` | innd, nnrpd | COMPRESS DEFLATE: 206, no COMPRESS or STARTTLS in CAPABILITIES afterwards, a 3000-line article with dot-stuffed lines posted and read back intact, pipelining, 502 for COMPRESS, STARTTLS and AUTHINFO (RFC 8054) |
-| `TestCompressAfterStartTLS` | innd, nnrpd | COMPRESS DEFLATE on a STARTTLS connection |
-| `TestRnews` | innd, rnews | an rnews batch of two articles reaches innd over its local socket |
-| `TestInews` | innd, nnrpd, inews | inews posts through nnrpd; the article gets Injection-Info |
-| `TestInnxmitStreaming` | innd, innxmit | a batch is streamed to a peer and the batch file is emptied |
-| `TestInnxmitIHAVEFallback` | innd, innxmit | a peer that refuses MODE STREAM gets IHAVE |
-| `TestInnxmitRefused` | innd, innxmit | articles the peer has or rejects are dropped from the batch |
-| `TestInnxmitDeferred` | innd, innxmit | a 436 requeues the rest of the batch, the next run sends it |
-| `TestInnfeedStreaming` | innd, innfeed | new articles reach the peer through innfeed |
-| `TestInnfeedIHAVEFallback` | innd, innfeed | innfeed falls back to IHAVE |
-| `TestInnfeedDebugSnapshotFiles` | innd, innfeed, inncheck | innfeed.conf's debug-file turns on debugging and SIGINT writes the snapshot to snapshot-file (issue #315) |
-| `TestGetlist` | getlist | LIST ACTIVE and LIST NEWSGROUPS of a remote server, with patterns |
-| `TestNews2mailSenders` | innd, news2mail | a crosspost to groups gatewayed to several mailing-lists is mailed once per envelope-from address of `news2mail.cf`, to the lists using it (#116, #188) |
-| `TestNews2mailNoQueue` | innd, news2mail | `news2mail -n` does not give the MTA `-odq` (only queue the mail), `news2mail` alone does (#85) |
-| `TestPullnews` | innd, pullnews | articles pulled from an upstream are fed to innd, and the mark is recorded |
-| `TestProcbatchCheck` | innd, procbatch, sm | `procbatch -c` keeps the storage tokens of articles still in the spool and drops a cancelled one, with tradspool and timehash, and still checks pathname entries for a file (#189) |
-| `TestMethodMatrix` | innd, nnrpd, ovsqlite-server, ovdb_init, ctlinnd, sm, grephistory, expireover, expire, makehistory | each storage method (tradspool, timehash, timecaf, cnfs, trash) with each overview method (tradindexed, buffindexed, ovsqlite, ovdb) and hisv6, and each storage method with hissqlite (all 40 combinations with `INN_E2E_MATRIX=full`): articles fed with IHAVE and TAKETHIS (crossposts, one of 330 KB) read back byte for byte by number and Message-ID, with GROUP, LISTGROUP, OVER and HDR, and with `sm`; duplicates refused; a cancel by ctlinnd and by control message; the same after restarting innd; expireover and expire; overview and history rebuilt by `makehistory -O`. ovdb is skipped without Berkeley DB |
-| `TestBytesBodyStartsWithDot` | innd, nnrpd | the `:bytes` overview field is the article's size also when its body begins with a dot-stuffed line |
-| `TestOvsqliteReaderSeesNewArticle` | innd, nnrpd, ovsqlite-server | with ovsqlite, GROUP shows an article as soon as innd has accepted it, with and without `walmode` |
-| `TestTimecafExpireoverCurrentFile` | innd, expireover | expireover removes an expired timecaf article in the CAF file innd is writing to, without waiting for innd to move on to another file |
 
 ## Running
 
@@ -111,9 +70,6 @@ Without `INN_PREFIX` every test is skipped. `NNTP_TEST_DEADLINE` (default `60s`)
 bounds every blocking step of nntp-testkit (dial, read, write) and every run of
 an INN program, so a hung server fails the test instead of hanging it; the
 `TestFeedTLS` tests give their other waits limits of their own.
-`INN_E2E_MATRIX=full` makes `TestMethodMatrix` run all 40 combinations of
-storage, overview and history methods instead of 25. Tests of INN issues that
-are known but not fixed yet are skipped; `INN_E2E_KNOWN_ISSUES=1` runs them.
 `INN_E2E_FEED_TLS=1` or `0` says whether INN was built with feed TLS
 (`HAVE_FEED_TLS`); unset, the `TestFeedTLS` tests that need TLS read it from
 `include/config.h` of the source tree and fail when there is none (a separate
@@ -132,7 +88,6 @@ minimum (`-min_protocol TLSv1.2`): with TLS 1.3 the Go server sees "bad record
 MAC" for both clients. A completed TLS 1.2 handshake of the same reference with
 an accepting server is the control. The comparison covers the server-side
 handshake error; the reason of the refusal is checked in innfeed's syslog line.
-`pullnews` needs the Perl module `Net::NNTP` (libnet).
 
 The tests need a Linux or other Unix system where 127.0.0.2 can be used as a
 source address (Linux routes the whole 127.0.0.0/8 to the loopback interface).
