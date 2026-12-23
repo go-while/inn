@@ -121,76 +121,63 @@ remembered(struct history *h, unsigned long n)
 static size_t
 name_max(const char *path)
 {
-    char dir[1024];
-    char *slash;
+    char *dir, *slash;
     long max;
 
-    strlcpy(dir, path, sizeof(dir));
+    dir = xstrdup(path);
     slash = strrchr(dir, '/');
-    if (slash == NULL)
-        strlcpy(dir, ".", sizeof(dir));
-    else
+    if (slash != NULL)
         *slash = '\0';
-    max = pathconf(dir, _PC_NAME_MAX);
+    max = pathconf(slash == NULL ? "." : dir, _PC_NAME_MAX);
+    free(dir);
     return (max > 0) ? (size_t) max : 255;
 }
 
 /*
-**  Whether SQLite can open the database file dbfile, given relative to the
-**  current directory: its full path followed by "-journal" has to fit
-**  within SQLite's limit for path names.
+**  Return the longest full path of a database file that SQLite can use: its
+**  name followed by "-journal" has to fit within SQLite's limit for path
+**  names, and also within the system's, since SQLite opens files by their
+**  full path.
+*/
+static size_t
+db_path_limit(void)
+{
+    sqlite3_vfs *vfs = sqlite3_vfs_find(NULL);
+    size_t limit;
+
+    if (vfs == NULL)
+        bail("can't find the SQLite VFS");
+    limit = (size_t) vfs->mxPathname;
+#    ifdef PATH_MAX
+    /* PATH_MAX counts the terminating nul character. */
+    if (limit > PATH_MAX - 1)
+        limit = PATH_MAX - 1;
+#    endif
+    return limit - strlen("-journal");
+}
+
+/* Length of the suffix added to the database path for the long name. */
+static size_t
+probe_suffix_length(void)
+{
+    char suffix[32];
+
+    snprintf(suffix, sizeof(suffix), "-probe-%lu", (unsigned long) getpid());
+    return strlen(suffix);
+}
+
+/*
+**  Whether the full path of dbfile, given relative to the current directory,
+**  leaves room for a suffix of extra bytes and the journal.
 */
 static bool
-db_path_fits(const char *dbfile)
+db_path_fits(const char *dbfile, size_t extra)
 {
     char cwd[1024];
-    sqlite3_vfs *vfs = sqlite3_vfs_find(NULL);
 
-    if (vfs == NULL || getcwd(cwd, sizeof(cwd)) == NULL)
+    if (getcwd(cwd, sizeof(cwd)) == NULL)
         return false;
-    return strlen(cwd) + 1 + strlen(dbfile) + strlen("-journal")
-           <= (size_t) vfs->mxPathname;
-}
-
-/*
-**  Whether the probe's long scratch name for the database file dbfile, given
-**  relative to the current directory, followed by "-journal" fits within
-**  SQLite's limit for path names: dbfile, "-probe-<pid>" and "-journal".
-**  Where it does, only the limit for a file name can make the probe use its
-**  short name.
-*/
-static bool
-long_path_fits(const char *dbfile)
-{
-    char cwd[1024], pidtext[32];
-    sqlite3_vfs *vfs = sqlite3_vfs_find(NULL);
-
-    if (vfs == NULL || getcwd(cwd, sizeof(cwd)) == NULL)
-        return false;
-    snprintf(pidtext, sizeof(pidtext), "%lu", (unsigned long) getpid());
-    return strlen(cwd) + 1 + strlen(dbfile) + strlen("-probe-")
-               + strlen(pidtext) + strlen("-journal")
-           <= (size_t) vfs->mxPathname;
-}
-
-/*
-**  Whether the probe uses its long scratch name, the database file name
-**  followed by "-probe-<pid>", for the database file dbfile given relative
-**  to the current directory: that name followed by "-journal" has to fit
-**  within SQLite's limit for path names and the limit for a file name.
-*/
-static bool
-long_probe_name(const char *dbfile)
-{
-    char pidtext[32];
-    const char *base;
-    size_t suffix;
-
-    snprintf(pidtext, sizeof(pidtext), "%lu", (unsigned long) getpid());
-    suffix = strlen("-probe-") + strlen(pidtext) + strlen("-journal");
-    base = strrchr(dbfile, '/');
-    base = (base == NULL) ? dbfile : base + 1;
-    return long_path_fits(dbfile) && strlen(base) + suffix <= name_max(dbfile);
+    return strlen(cwd) + 1 + strlen(dbfile) + extra <= db_path_limit();
 }
 
 /*
@@ -203,14 +190,17 @@ static void
 probe_scratch(const char *dbfile, char *buf, size_t size)
 {
     const char *slash;
+    size_t suffix = probe_suffix_length();
     int dirlen;
 
-    if (long_probe_name(dbfile)) {
+    slash = strrchr(dbfile, '/');
+    dirlen = (slash == NULL) ? 0 : (int) (slash - dbfile) + 1;
+    if (db_path_fits(dbfile, suffix)
+        && strlen(dbfile + dirlen) + suffix + strlen("-journal")
+               <= name_max(dbfile)) {
         snprintf(buf, size, "%s-probe-%lu", dbfile, (unsigned long) getpid());
         return;
     }
-    slash = strrchr(dbfile, '/');
-    dirlen = (slash == NULL) ? 0 : (int) (slash - dbfile) + 1;
     snprintf(buf, size, "%.*s.p%lx", dirlen, dbfile, (unsigned long) getpid());
 }
 
@@ -225,18 +215,16 @@ probe_scratch(const char *dbfile, char *buf, size_t size)
 static void
 check_short_name(const char *histpath, int first)
 {
-    char dir[1024], scratch[1100], shm[1110];
+    char *dir, *scratch, *shm, *slash;
     struct history *ph;
     struct stat st;
-    char *slash;
 
-    strlcpy(dir, histpath, sizeof(dir));
+    dir = xstrdup(histpath);
     slash = strrchr(dir, '/');
     if (slash != NULL)
         *slash = '\0';
-    snprintf(scratch, sizeof(scratch), "%s/.p%lx", dir,
-             (unsigned long) getpid());
-    snprintf(shm, sizeof(shm), "%s-shm", scratch);
+    xasprintf(&scratch, "%s/.p%lx", dir, (unsigned long) getpid());
+    xasprintf(&shm, "%s-shm", scratch);
     if (mkdir(shm, 0755) < 0)
         sysbail("can't create %s", shm);
     ph = HISopen(histpath, "hissqlite", HIS_CREAT | HIS_RDWR);
@@ -250,6 +238,9 @@ check_short_name(const char *histpath, int first)
     if (ph != NULL)
         HISclose(ph);
     ok(first + 2, stat(scratch, &st) < 0);
+    free(shm);
+    free(scratch);
+    free(dir);
 }
 
 /*
@@ -261,22 +252,16 @@ static void
 check_long_path(const char *tmpdir, const char *sub, size_t full, int first,
                 const char *name)
 {
-    char cwd[1024], lpath[1024], child[1040];
-    size_t len, n, end, cap;
+    char cwd[1024];
+    char *lpath, *child;
+    size_t len, n, end, cap, size;
 
     if (getcwd(cwd, sizeof(cwd)) == NULL) {
         skip_block(first, 3, "can't find the current directory");
         return;
     }
-    if (full > sizeof(lpath) - 64) {
-        skip_block(first, 3,
-                   "SQLite's limit for path names is too long for"
-                   " this test");
-        return;
-    }
-    snprintf(lpath, sizeof(lpath), "%s/%s", tmpdir, sub);
-    len =
-        strlen(cwd) + 1 + strlen(lpath) + 1 + strlen(name) + strlen(".sqlite");
+    len = strlen(cwd) + 1 + strlen(tmpdir) + 1 + strlen(sub) + 1 + strlen(name)
+          + strlen(".sqlite");
 
     /* A component takes at least two bytes with its slash, so a single
        byte left over cannot be filled. */
@@ -284,12 +269,19 @@ check_long_path(const char *tmpdir, const char *sub, size_t full, int first,
         skip_block(first, 3, "no room for a long database path here");
         return;
     }
+
+    /* The history path is relative, so it is shorter than the full path of
+       its database file. */
+    size = full + 1;
+    lpath = xmalloc(size);
+    snprintf(lpath, size, "%s/%s", tmpdir, sub);
     if (mkdir(lpath, 0755) < 0)
         sysbail("can't create %s", lpath);
 
     /* Directory names no longer than the limit for a file name. */
-    snprintf(child, sizeof(child), "%s/x", lpath);
+    xasprintf(&child, "%s/x", lpath);
     cap = name_max(child);
+    free(child);
     if (cap > 200)
         cap = 200;
     while (len < full) {
@@ -298,7 +290,7 @@ check_long_path(const char *tmpdir, const char *sub, size_t full, int first,
             n = cap;
         if (full - len - (n + 1) == 1)
             n--;
-        strlcat(lpath, "/", sizeof(lpath));
+        strlcat(lpath, "/", size);
         end = strlen(lpath);
         memset(lpath + end, 'd', n);
         lpath[end + n] = '\0';
@@ -306,9 +298,11 @@ check_long_path(const char *tmpdir, const char *sub, size_t full, int first,
         if (mkdir(lpath, 0755) < 0)
             sysbail("can't create %s", lpath);
     }
-    strlcat(lpath, "/", sizeof(lpath));
-    strlcat(lpath, name, sizeof(lpath));
+    strlcat(lpath, "/", size);
+    strlcat(lpath, name, size);
+
     check_short_name(lpath, first);
+    free(lpath);
 }
 
 int
@@ -728,7 +722,7 @@ main(void)
         snprintf(dbfile, sizeof(dbfile), "%s.sqlite", ppath);
         probe_scratch(dbfile, scratch, sizeof(scratch));
         snprintf(shm, sizeof(shm), "%s-shm", scratch);
-        if (!db_path_fits(dbfile))
+        if (!db_path_fits(dbfile, 0))
             skip_block(35, 4, "the working directory is too long");
         else {
             if (mkdir(shm, 0755) < 0)
@@ -788,7 +782,7 @@ main(void)
         snprintf(tshm, sizeof(tshm), "%s-shm", tscratch);
         snprintf(lshm, sizeof(lshm), "%s-shm", lscratch);
 
-        if (!db_path_fits(tfile))
+        if (!db_path_fits(tfile, 0))
             skip_block(39, 3, "the working directory is too long");
         else {
             ph = HISopen(tpath, "hissqlite", HIS_CREAT | HIS_RDWR);
@@ -846,7 +840,7 @@ main(void)
         snprintf(ppath, sizeof(ppath), "%s/leftover", tmpdir);
         snprintf(dbfile, sizeof(dbfile), "%s.sqlite", ppath);
         probe_scratch(dbfile, leftover, sizeof(leftover));
-        if (!db_path_fits(dbfile))
+        if (!db_path_fits(dbfile, 0))
             skip_block(42, 2, "the working directory is too long");
         else {
             if (mkdir(leftover, 0755) < 0)
@@ -864,25 +858,15 @@ main(void)
         }
     }
 
-    /* Database paths that SQLite accepts but that leave no room for
-       "-probe-<pid>": SQLite needs room for "-journal" after a database
-       name within its limit for path names.  The probe must use its short
-       name in the same directory, and remove it, both when the long name
-       exceeds the limit and when only its journal name would, by one
-       byte. */
+    /* Test the longest usable database path and the first path where the
+       long probe's journal exceeds the tighter path limit by one byte.
+       Both must use the short scratch name. */
     {
-        sqlite3_vfs *vfs = sqlite3_vfs_find(NULL);
-        size_t limit, digits;
-        char pidtext[32];
+        size_t limit = db_path_limit();
 
-        if (vfs == NULL)
-            bail("can't find the SQLite VFS");
-        snprintf(pidtext, sizeof(pidtext), "%lu", (unsigned long) getpid());
-        digits = strlen(pidtext);
-        limit = (size_t) vfs->mxPathname - strlen("-journal");
         check_long_path(tmpdir, "long1", limit, 44, "history");
-        check_long_path(tmpdir, "long2",
-                        limit + 1 - strlen("-probe-") - digits, 47, "history");
+        check_long_path(tmpdir, "long2", limit + 1 - probe_suffix_length(), 47,
+                        "history");
     }
 
     /* A database file name that leaves no room for "-probe-<pid>" within
@@ -890,8 +874,8 @@ main(void)
        journal name is exactly at that limit, so the probe must use its
        short name.  The test runs only where the probe's long name, the
        database file name followed by "-probe-<pid>", would fit with
-       "-journal" within SQLite's limit for path names, so that the limit
-       for a file name alone decides. */
+       "-journal" within both path limits, so that the limit for a file
+       name alone decides. */
     {
         char npath[1024], dbfile[1040];
         size_t max, n, end;
@@ -910,7 +894,7 @@ main(void)
             memset(npath + end, 'h', n);
             npath[end + n] = '\0';
             snprintf(dbfile, sizeof(dbfile), "%s.sqlite", npath);
-            if (!long_path_fits(dbfile))
+            if (!db_path_fits(dbfile, probe_suffix_length()))
                 skip_block(50, 3, "the working directory is too long");
             else
                 check_short_name(npath, 50);
@@ -921,23 +905,14 @@ main(void)
        name, no longer than that database name, must fit there too, which
        needs the process ID in hexadecimal once it has seven decimal
        digits. */
-    {
-        sqlite3_vfs *vfs = sqlite3_vfs_find(NULL);
-
-        if (vfs == NULL)
-            bail("can't find the SQLite VFS");
-        check_long_path(tmpdir, "long3",
-                        (size_t) vfs->mxPathname - strlen("-journal"), 53,
-                        "h");
-    }
+    check_long_path(tmpdir, "long3", db_path_limit(), 53, "h");
 
     /* A database file name for which "-probe-<pid>" fits within the limit
        for a file name but its journal name does not, by one byte: the probe
        must use its short name.  As above, the test runs only where the
-       probe's long name would fit with "-journal" within SQLite's limit for
-       path names. */
+       probe's long name would fit with "-journal" within both path limits. */
     {
-        char npath[1024], dbfile[1040], pidtext[32];
+        char npath[1024], dbfile[1040];
         size_t max, n, end, room;
 
         snprintf(npath, sizeof(npath), "%s/name2", tmpdir);
@@ -946,9 +921,7 @@ main(void)
         strlcat(npath, "/x", sizeof(npath));
         max = name_max(npath);
         npath[strlen(npath) - 1] = '\0';
-        snprintf(pidtext, sizeof(pidtext), "%lu", (unsigned long) getpid());
-        room = strlen(".sqlite") + strlen("-probe-") + strlen(pidtext)
-               + strlen("-journal");
+        room = strlen(".sqlite") + probe_suffix_length() + strlen("-journal");
         n = (max > 300 || max < room + 16) ? 0 : max + 1 - room;
         if (n == 0 || strlen(npath) + n + 1 >= sizeof(npath))
             skip_block(56, 3, "no usable limit for a file name");
@@ -957,7 +930,7 @@ main(void)
             memset(npath + end, 'j', n);
             npath[end + n] = '\0';
             snprintf(dbfile, sizeof(dbfile), "%s.sqlite", npath);
-            if (!long_path_fits(dbfile))
+            if (!db_path_fits(dbfile, probe_suffix_length()))
                 skip_block(56, 3, "the working directory is too long");
             else
                 check_short_name(npath, 56);

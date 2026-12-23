@@ -133,6 +133,14 @@ typedef struct _HDRCONTENT {
 } HDRCONTENT;
 
 
+/* Match skip_fws(), including bare newlines in native-format articles. */
+static inline bool
+ARTisfws(const char *p)
+{
+    return ISWHITE(*p) || *p == '\n' || (*p == '\r' && p[1] == '\n');
+}
+
+
 /*
 **  A way to index into the header table.
 */
@@ -281,6 +289,9 @@ typedef struct _ARTDATA {
     bool Hassamepath;    /* Whether this article matches Path */
     bool Hassamecluster; /* Whether this article matches
                             Pathcluster */
+
+    /* Offset past the first host and delimiter in the original Path. */
+    size_t PathFirstHopLength;
 } ARTDATA;
 
 
