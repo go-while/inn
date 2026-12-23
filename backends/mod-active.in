@@ -46,7 +46,7 @@ unless ($diff_flags) {
 
 print "reading list of groups to update\n" if $debug;
 
-my (%toadd, %todelete, %tochange);
+my (%toadd, %todelete, %tochange, %exists);
 
 # Read the commands given to mod-active.
 while (<>) {
@@ -83,6 +83,7 @@ while (<$OLDACT>) {
     next if exists $todelete{$group};
     s/ \S+$/ $tochange{$group}/ if exists $tochange{$group};
     delete $toadd{$group};    # The newsgroup already exists.
+    $exists{$group} = 1;
     if (!print $NEWACT $_) {
         # Do not forget to restart INN before dying.
         ctlinnd("go $pausemsg");
@@ -90,7 +91,20 @@ while (<$OLDACT>) {
     }
 }
 
+# A newsgroup is sorted after the newsgroups whose names it begins with.
 for (sort keys %toadd) {
+    # In a tradspool spool, the directory of alt.test.9 has the same name as
+    # article 9 of alt.test.
+    my $parent;
+    while (/\.(?=[0-9]+(?:\.|$))/g) {
+        $parent = $` if exists $exists{$`};
+    }
+    if (defined $parent && !exists $todelete{$_}) {
+        warn "$0: not adding $_: all-numeric component after $parent\n";
+        delete $toadd{$_};
+        next;
+    }
+    $exists{$_} = 1;
     my $add = "$_ 0000000000 0000000001 $toadd{$_}\n";
     if (!print $NEWACT $add) {
         # Do not forget to restart INN before dying.

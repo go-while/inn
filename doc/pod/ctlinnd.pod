@@ -265,6 +265,10 @@ equal sign, only the first character is used.  I<creator> should be the
 identity of the person creating the group.  If the newsgroup already
 exists, this is equivalent to the C<changegroup> command.
 
+A group like C<alt.test.9> is refused when C<alt.test> exists, because its
+directory in a tradspool spool would have the same name as an article of
+C<alt.test>.
+
 I<creator>, encoded in UTF-8 if given, may be omitted; if so, it will
 default to the newsmaster (as specified at configure time, normally
 C<usenet>).  I<status> may also be omitted; if so, it will default to C<y>

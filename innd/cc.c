@@ -1062,6 +1062,7 @@ CCnewgroup(char *av[])
     char *Rest;
     const char *who;
     char *buff = NULL;
+    size_t digits;
     int oerrno;
 
     if (TIMES == NULL)
@@ -1098,6 +1099,19 @@ CCnewgroup(char *av[])
 
     if ((ngp = NGfind(Name)) != NULL)
         return CCdochange(ngp, Rest);
+
+    /* In a tradspool spool, the directory of alt.test.9 has the same name as
+     * article 9 of alt.test. */
+    for (p = strchr(Name, '.'); p != NULL; p = strchr(p + 1, '.')) {
+        digits = strspn(p + 1, "0123456789");
+        if (digits == 0 || (p[digits + 1] != '.' && p[digits + 1] != '\0'))
+            continue;
+        *p = '\0';
+        ngp = NGfind(Name);
+        *p = '.';
+        if (ngp != NULL)
+            return "1 All-numeric component after the name of a newsgroup";
+    }
 
     if (Mode == OMthrottled && ThrottledbyIOError)
         return "1 server throttled";

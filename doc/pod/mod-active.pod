@@ -32,7 +32,10 @@ displays the differences between the two files.  Any groups that were added to
 the F<active> file are also added to the F<active.times> file with the string
 C<checkgroups-update>.
 
-Please note that no syntax checking is performed on group names by
+A newsgroup like C<alt.test.9> is not added when C<alt.test> exists, because
+its directory in a tradspool spool would have the same name as an article of
+C<alt.test>.  This is reported on standard error and does not change the exit
+status.  Otherwise, no syntax checking is performed on group names by
 B<mod-active>.
 
 =head1 BUGS
