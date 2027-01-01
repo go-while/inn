@@ -5,6 +5,7 @@ authprogs/ident
 authprogs/ident-response
 authprogs/radius
 backends/buffchan
+backends/cvtbatch
 backends/shrinkfile
 clients/getlist
 clients/inews
