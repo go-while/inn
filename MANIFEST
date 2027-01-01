@@ -926,6 +926,7 @@ tests/authprogs/ident-t.c             Tests for authprogs/ident
 tests/authprogs/krb5.t.in             Kerberos authenticator failure tests
 tests/authprogs/radius-t.c            Tests for authprogs/radius
 tests/backends                        Test suite for backends (Directory)
+tests/backends/buffchan.t             Tests for backends/buffchan
 tests/backends/shrinkfile.t           Tests for backends/shrinkfile
 tests/clients                         Test suite for NNTP clients (Directory)
 tests/clients/getlist-active.c        Test helper for the getlist active filter

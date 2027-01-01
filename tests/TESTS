@@ -4,6 +4,7 @@ authprogs/domain
 authprogs/ident
 authprogs/ident-response
 authprogs/radius
+backends/buffchan
 backends/shrinkfile
 clients/getlist
 clients/inews
