@@ -36,7 +36,6 @@ main(int argc, char *argv[])
                 numwr = (st.st_size / (512 * 8) / sizeof(buf)) + 50;
                 printf("File %s: %lu %lu\n", argv[i],
                        (unsigned long) st.st_size, (unsigned long) numwr);
-                status = true;
                 for (j = 0; j < numwr; j++) {
                     if (!(j % 100)) {
                         printf("\t%lu/%lu\n", (unsigned long) j,

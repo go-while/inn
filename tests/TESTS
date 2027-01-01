@@ -9,6 +9,7 @@ clients/inews
 clients/nntpget
 clients/pullnews
 clients/rnews
+contrib/reset-cnfs
 control/controlchan-pgpverify
 control/controlchan
 control/gpg-keyring
