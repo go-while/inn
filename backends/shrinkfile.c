@@ -69,7 +69,7 @@ EndsWithNewline(FILE *F)
 {
     int c;
 
-    if (fseeko(F, 1, SEEK_END) < 0) {
+    if (fseeko(F, -1, SEEK_END) < 0) {
         syswarn("cannot seek to end of file");
         return true;
     }
