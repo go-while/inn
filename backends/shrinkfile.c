@@ -161,19 +161,26 @@ Process(FILE *F, char *name, off_t size, off_t maxsize, bool *Changedp)
 
     /* See if already small enough. */
     if (len <= maxsize) {
+        /* An empty file needs neither a newline nor truncation. */
+        if (len == 0) {
+            fclose(F);
+            return true;
+        }
+
         /* Newline already present? */
         if (EndsWithNewline(F)) {
             fclose(F);
             return true;
         }
 
-        /* No newline, add it if it fits. */
-        if (len < size - 1) {
-            fclose(F);
-            *Changedp = true;
-            return AppendNewline(name);
-        }
-    } else if (!EndsWithNewline(F)) {
+        /* No newline; add one.  A file that is already within the size
+         * limit is never truncated. */
+        fclose(F);
+        *Changedp = true;
+        return AppendNewline(name);
+    }
+
+    if (!EndsWithNewline(F)) {
         if (!AppendNewline(name)) {
             fclose(F);
             return false;

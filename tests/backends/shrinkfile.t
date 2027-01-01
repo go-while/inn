@@ -2,7 +2,7 @@
 # Test that shrinkfile appends a missing trailing newline.
 
 . "${C_TAP_SOURCE:-.}/tap/libtap.sh"
-plan 6
+plan 10
 
 root=${C_TAP_BUILD:-.}/..
 shrinkfile="$root/backends/shrinkfile"
@@ -49,3 +49,20 @@ printf 'partial' >"$work/file" || bail "cannot write file"
 ok_program "small file without newline" 0 '' \
     "$shrinkfile" -s 100 "$work/file"
 ok "... gets a trailing newline appended" holds 'partial\n'
+
+# Regression: a file within maxsize that lacks a trailing newline must only
+# get a newline appended, never be truncated.  With the seek fix alone,
+# EndsWithNewline() became accurate but the "len <= maxsize" branch fell
+# through to the truncation path whenever len was not below size - 1, dropping
+# leading lines (here it would keep only "keep3").
+printf 'keep1\nkeep2\nkeep3' >"$work/file" || bail "cannot write file"
+ok_program "under-limit file without newline is not truncated" 0 '' \
+    "$shrinkfile" -m 1000 -s 6 "$work/file"
+ok "... keeps every line and appends a newline" holds 'keep1\nkeep2\nkeep3\n'
+
+# Context: an empty file needs neither a newline nor truncation, and must not
+# provoke a seek warning.
+printf '' >"$work/file" || bail "cannot write file"
+ok_program "empty file left alone without warning" 0 '' \
+    "$shrinkfile" -s 100 "$work/file"
+ok "... stays empty" holds ''
