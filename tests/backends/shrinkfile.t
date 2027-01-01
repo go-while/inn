@@ -2,7 +2,7 @@
 # Test that shrinkfile appends a missing trailing newline.
 
 . "${C_TAP_SOURCE:-.}/tap/libtap.sh"
-plan 10
+plan 14
 
 root=${C_TAP_BUILD:-.}/..
 shrinkfile="$root/backends/shrinkfile"
@@ -66,3 +66,15 @@ printf '' >"$work/file" || bail "cannot write file"
 ok_program "empty file left alone without warning" 0 '' \
     "$shrinkfile" -s 100 "$work/file"
 ok "... stays empty" holds ''
+
+# Regression: a non-empty file sitting exactly at maxsize with no trailing
+# newline must be left alone.  Appending a newline would push it one byte over
+# the limit, so a later run would see it as too big and truncate it, losing
+# data; the operation has to be idempotent instead.
+printf 'abcdef' >"$work/file" || bail "cannot write file"
+ok_program "file exactly at maxsize is not grown" 0 '' \
+    "$shrinkfile" -s 6 "$work/file"
+ok "... keeps its bytes without a newline" holds 'abcdef'
+ok_program "running it again changes nothing" 0 '' \
+    "$shrinkfile" -s 6 "$work/file"
+ok "... is still intact" holds 'abcdef'

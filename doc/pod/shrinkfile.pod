@@ -27,8 +27,9 @@ The C<TMPDIR> environment variable may be used to specify a different
 directory.
 
 A newline will be added to any non-empty file that does not end with a
-newline, if naturally the resulting file size does not exceed I<size>
-by this addition.
+newline, as long as the resulting file size does not exceed I<maxsize>
+by this addition.  A file that sits exactly at I<maxsize> is therefore
+left unchanged rather than grown past the limit.
 
 This program is currently used by only nntpsend(8).
 

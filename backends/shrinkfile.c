@@ -173,11 +173,17 @@ Process(FILE *F, char *name, off_t size, off_t maxsize, bool *Changedp)
             return true;
         }
 
-        /* No newline; add one.  A file that is already within the size
-         * limit is never truncated. */
+        /* No newline; add one only if the result still fits within the
+         * limit.  A file that is already within the limit is never
+         * truncated, so a file sitting exactly at the limit is left as
+         * it is rather than grown past it. */
+        if (len < maxsize) {
+            fclose(F);
+            *Changedp = true;
+            return AppendNewline(name);
+        }
         fclose(F);
-        *Changedp = true;
-        return AppendNewline(name);
+        return true;
     }
 
     if (!EndsWithNewline(F)) {
