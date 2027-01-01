@@ -4,6 +4,7 @@ authprogs/domain
 authprogs/ident
 authprogs/ident-response
 authprogs/radius
+backends/cvtbatch
 clients/getlist
 clients/inews
 clients/nntpget

@@ -43,7 +43,8 @@ main(int ac, char *av[])
             /* NOTREACHED */
         case 'w':
             free(format);
-            for (p = format = optarg; *p; p++) {
+            format = xstrdup(optarg);
+            for (p = format; *p; p++) {
                 switch (*p) {
                 case FEED_BYTESIZE:
                 case FEED_TIMERECEIVED:
