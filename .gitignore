@@ -349,8 +349,10 @@
 /tests/nnrpd/backoff-init-code.c
 /tests/nnrpd/backoff-init-code.c.tmp
 /tests/nnrpd/backoff-init.t
+/tests/nnrpd/command-syntax.t
 /tests/nnrpd/path-host.t
 /tests/nnrpd/post-header.t
+/tests/nnrpd/post-syntax.t
 /tests/nnrpd/protocol.t
 /tests/nnrpd/rate.t
 /tests/nnrpd/sasl-group.t

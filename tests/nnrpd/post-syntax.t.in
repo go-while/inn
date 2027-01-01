@@ -1,0 +1,325 @@
+#!/usr/bin/perl
+#
+# Exercise POST of malformed and borderline articles.  The posting access group
+# uses spoolfirst, so that an accepted article can be read back from the
+# incoming spool without a running server.
+#
+# Where a case records lenient behavior, its comment says so.
+
+use strict;
+use warnings;
+use Cwd qw(abs_path getcwd);
+use File::Basename qw(dirname);
+use File::Path qw(mkpath);
+use File::Temp qw(tempdir);
+use lib dirname(abs_path(__FILE__));
+use ReaderTest qw(expect_reply reader_session write_file);
+
+my $root = abs_path(dirname($0) . '/../..');
+my $cwd = getcwd();
+my $dir = tempdir(CLEANUP => 1);
+chdir $dir or die "chdir $dir: $!";
+mkpath([qw(db log ov-tmp sasl spool/incoming)]);
+symlink "$root/tests/data/etc", 'etc' or die "symlink etc: $!";
+$ENV{INNCONF} = "$dir/inn.conf";
+$ENV{INN_TESTSUITE} = 1;
+$ENV{SASL_CONF_PATH} = "$dir/sasl";
+write_file('inn.conf', <<"END_CONFIG");
+domain:          news.example.com
+mta:             "/usr/sbin/sendmail -oi -oem %s"
+hismethod:       hisv6
+enableoverview:  true
+ovmethod:        tradindexed
+wireformat:      true
+nnrpdloadlimit:  0
+localmaxartsize: 4096
+pathnews:        "$dir"
+patharticles:    "$dir/spool"
+pathlog:         "$dir/log"
+pathoverview:    "$dir/ov-tmp"
+END_CONFIG
+
+my $readers = <<'END_READERS';
+auth local {
+    hosts: 127.0.0.1
+    default: reader
+}
+access local {
+    users: reader
+    read: "*"
+    post: "*"
+    spoolfirst: true
+}
+END_READERS
+
+write_file('db/active', "example.test 0000000000 0000000001 y\n");
+alarm 30;
+system("$root/storage/tradindexed/tdx-util", '-c', '-n', 'example.test') == 0
+  or die "cannot create test overview";
+alarm 0;
+
+my $from = 'From: reader@example.com';
+my $groups = 'Newsgroups: example.test';
+my $subject = 'Subject: test';
+my $id = 'Message-ID: <post-syntax@example.com>';
+my @headers = ($from, $groups, $subject, $id);
+
+# An article and its terminator, with CRLF after every line.
+sub wire {
+    return join('', map { "$_\r\n" } @_, '.');
+}
+
+# The usual headers, some extra header lines and a one-line body.
+sub with_headers {
+    return wire(@headers, @_, '', 'Body.');
+}
+
+# The usual headers and the given body lines.
+sub with_body {
+    return wire(@headers, '', @_);
+}
+
+sub message_id {
+    my ($length) = @_;
+    return '<' . ('a' x ($length - 14)) . '@example.com>';
+}
+
+sub with_message_id {
+    my ($length) = @_;
+    return wire(
+        $from, $groups, $subject, 'Message-ID: ' . message_id($length),
+        '', 'Body.',
+    );
+}
+
+sub invalid_header {
+    my ($name) = @_;
+    return qr/^441 Invalid syntax encountered in header field \(.*\): $name$/;
+}
+
+my $accepted = qr/^240 /;
+my $invalid_subject
+  = qr/^441 Invalid syntax encountered in Subject header field body /;
+
+# Each case is a label, the exact octets sent after 340, the reply, and for an
+# accepted article the patterns which the spooled copy must match.
+my @cases = (
+    # Line terminators.  Accepting a lone LF is lenient: RFC 3977 section 3.6
+    # forbids it in an article and section 3.1.1 ends the data with CRLF.
+    [
+        'LF-only article and terminator',
+        join('', map { "$_\n" } @headers, '', 'Body.', '.'),
+        $accepted, qr/^Subject: test\n/m, qr/\n\nBody\.\n\z/,
+    ],
+    [
+        'dot line after a bare LF ends the article',
+        join("\r\n", @headers, '', "one\n.", ''),
+        $accepted, qr/\n\none\n\z/,
+    ],
+    [
+        'last body line ends with a bare LF',
+        join("\r\n", @headers, '', "Body.\n.", ''),
+        $accepted, qr/\n\nBody\.\n\z/,
+    ],
+    [
+        'dot-stuffing is removed after a bare LF', with_body("one\n..two"),
+        $accepted, qr/\n\none\n\.two\n\z/,
+    ],
+    [
+        'undoubled dot after a bare LF', with_body("one\n.two"),
+        qr/^441 Line 7 without its initial dot doubled/,
+    ],
+    [
+        'dot followed by an extra CR is not a terminator',
+        with_body(".\r"),
+        qr/^441 Line 6 without its initial dot doubled/,
+    ],
+    [
+        'bare LF splits a header line',
+        wire(
+            $from, $groups, "$subject\nSubject: again", $id, '', 'Body.',
+        ),
+        qr/^441 Duplicate Subject header field$/,
+    ],
+
+    # Bare CR.  RFC 3977 section 3.6 forbids it; nnrpd checks headers only.
+    [
+        'bare CR in a known header body',
+        wire($from, $groups, "Subject: a\rb", $id, '', 'Body.'),
+        $invalid_subject,
+    ],
+    [
+        'bare CR in another header body', with_headers("X-Test: a\rb"),
+        invalid_header('X-Test'),
+    ],
+    [
+        'bare CR in the body is kept', with_body("a\rb"),
+        $accepted, qr/\n\na\rb\n\z/,
+    ],
+
+    # NUL, also forbidden by RFC 3977 section 3.6.
+    [
+        'NUL in a header',
+        wire($from, $groups, "Subject: a\0b", $id, '', 'Body.'),
+        qr/^441 Article has no body -- just headers$/,
+    ],
+
+    # Header syntax, RFC 5536 section 2.2.
+    [
+        'header line without a colon', with_headers('NoColonHere'),
+        invalid_header('NoColonHere'),
+    ],
+    [
+        'space before the colon', with_headers('X-Test : value'),
+        invalid_header('X-Test '),
+    ],
+    [
+        'space before the colon of a required header',
+        wire($from, $groups, 'Subject : test', $id, '', 'Body.'),
+        qr/^441 Missing required Subject header field$/,
+    ],
+    [
+        'no space after the colon', with_headers('X-Test:value'),
+        invalid_header('X-Test'),
+    ],
+
+    # Lenient: for the header fields it knows, nnrpd supplies the space.
+    [
+        'no space after the colon of a known header',
+        wire($from, $groups, 'Subject:test', $id, '', 'Body.'),
+        $accepted, qr/^Subject: test\n/m,
+    ],
+    [
+        'duplicate known header', with_headers($subject),
+        qr/^441 Duplicate Subject header field$/,
+    ],
+    [
+        'duplicate header differing in case', with_headers('subject: x'),
+        qr/^441 Duplicate Subject header field$/,
+    ],
+    [
+        'duplicate unknown header',
+        with_headers('X-Test: one', 'X-Test: two'),
+        $accepted, qr/^X-Test: one\nX-Test: two\n/m,
+    ],
+    [
+        'article starting with a continuation line',
+        wire(' folded', @headers, '', 'Body.'),
+        invalid_header(' folded'),
+    ],
+    [
+        'continuation line holding only blanks',
+        with_headers('X-Test: value', '  '),
+        invalid_header('X-Test'),
+    ],
+    [
+        'invalid UTF-8 in a header body',
+        wire($from, $groups, "Subject: \xff", $id, '', 'Body.'),
+        $invalid_subject,
+    ],
+
+    # RFC 5536 section 3.1.5 allows folding within Path.
+    [
+        'folded Path',
+        with_headers('Path: relay!', ' origin!not-for-mail'),
+        $accepted,
+        qr/^Path: \.POSTED[^!\n]*!relay!\n origin!not-for-mail\n/m,
+    ],
+
+    # Length limits.  MAXARTLINELENGTH is 1000 with CRLF, for headers only.
+    [
+        'header line of 998 octets', with_headers('X-Long: ' . ('x' x 990)),
+        $accepted, qr/^X-Long: x{990}\n/m,
+    ],
+    [
+        'header line of 999 octets', with_headers('X-Long: ' . ('x' x 991)),
+        qr/^441 Header line too long$/,
+    ],
+    [
+        'folded header line of 999 octets',
+        with_headers('X-Long: a', ' ' . ('x' x 998)),
+        qr/^441 Header line too long$/,
+    ],
+    [
+        'body line of 1500 octets is accepted', with_body('x' x 1500),
+        $accepted, qr/\n\nx{1500}\n\z/,
+    ],
+    [
+        'line longer than localmaxartsize', with_body('x' x 5000),
+        qr/^441 Line 6 too long$/,
+    ],
+
+    # RFC 3977 section 3.6: a message-ID is at most 250 octets.
+    [
+        'Message-ID of 250 octets', with_message_id(250),
+        $accepted, qr/^Message-ID: \Q${\ message_id(250) }\E\n/m,
+    ],
+    [
+        'Message-ID of 251 octets', with_message_id(251),
+        qr/^441 Can't parse Message-ID header field body$/,
+    ],
+);
+
+# A NUL in the body currently yields 240 and silently drops the NUL and all
+# that follows it.  The expected reply is the desired one.
+my @todo_case = (
+    'NUL in the body is rejected', with_body("before\0after", 'last'),
+    qr/^441 /,
+);
+
+sub post {
+    my ($article, $reply, @patterns) = @_;
+    my $error = reader_session(
+        $root, $readers, 0,
+        sub {
+            my ($client) = @_;
+            expect_reply($client, qr/^20[01] /);
+            print {$client} "POST\r\n";
+            expect_reply($client, qr/^340 /);
+            print {$client} $article;
+            expect_reply($client, $reply);
+            print {$client} "DATE\r\n";
+            expect_reply($client, qr/^111 /);
+            print {$client} "QUIT\r\n";
+            expect_reply($client, qr/^205 /);
+        },
+    );
+
+    # Only an accepted article, for which patterns are given, is spooled.
+    my @spooled = glob('spool/incoming/*');
+    my $expected = @patterns ? 1 : 0;
+    if (@spooled != $expected) {
+        $error .= "expected $expected spooled, found " . @spooled . "\n";
+    } elsif ($expected) {
+        open(my $input, '<', $spooled[0]) or die "open $spooled[0]: $!";
+        binmode $input;
+        my $content = do { local $/; <$input> };
+        close($input) or die "close $spooled[0]: $!";
+        for my $pattern (@patterns) {
+            $error .= "spooled article does not match $pattern\n"
+              if $content !~ $pattern;
+        }
+    }
+    unlink @spooled;
+    return $error;
+}
+
+print '1..', @cases + 1, "\n";
+my $number = 0;
+for my $case (@cases) {
+    my ($label, @rest) = @$case;
+    my $error = post(@rest);
+    $number++;
+    print($error ? 'not ok' : 'ok', " $number - $label\n");
+    print "# $_\n" for split(/\n/, $error);
+}
+{
+    my ($label, @rest) = @todo_case;
+    my $error = post(@rest);
+    $number++;
+    print($error ? 'not ok' : 'ok',
+        " $number - $label # TODO nnrpd truncates at NUL\n",
+    );
+    print "# $_\n" for split(/\n/, $error);
+}
+chdir $cwd or die "chdir $cwd: $!";

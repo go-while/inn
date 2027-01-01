@@ -4,11 +4,13 @@ authprogs/domain
 authprogs/ident
 authprogs/ident-response
 authprogs/radius
+backends/shrinkfile
 clients/getlist
 clients/inews
 clients/nntpget
 clients/pullnews
 clients/rnews
+contrib/reset-cnfs
 control/controlchan-pgpverify
 control/controlchan
 control/gpg-keyring
@@ -129,8 +131,10 @@ nnrpd/accept
 nnrpd/auth-ext
 nnrpd/auth-program
 nnrpd/backoff-init
+nnrpd/command-syntax
 nnrpd/path-host
 nnrpd/post-header
+nnrpd/post-syntax
 nnrpd/protocol
 nnrpd/rate
 nnrpd/sasl-group

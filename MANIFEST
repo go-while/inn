@@ -925,6 +925,8 @@ tests/authprogs/ident-response-t.c    Tests for ident response parsing
 tests/authprogs/ident-t.c             Tests for authprogs/ident
 tests/authprogs/krb5.t.in             Kerberos authenticator failure tests
 tests/authprogs/radius-t.c            Tests for authprogs/radius
+tests/backends                        Test suite for backends (Directory)
+tests/backends/shrinkfile.t           Tests for backends/shrinkfile
 tests/clients                         Test suite for NNTP clients (Directory)
 tests/clients/getlist-active.c        Test helper for the getlist active filter
 tests/clients/getlist.t               Tests for frontends/getlist
@@ -934,6 +936,8 @@ tests/clients/nntpget.t               Tests for backends/nntpget
 tests/clients/pullnews.t              Tests for frontends/pullnews
 tests/clients/rnews.t                 Tests for rnews spooling and retries
 tests/clients/server-list.in          Dummy server for getlist testing
+tests/contrib                         Test suite for contrib (Directory)
+tests/contrib/reset-cnfs.t            Tests for contrib/reset-cnfs
 tests/control                         Test suite for control (Directory)
 tests/control/controlchan-pgpverify.t Test controlchan verifier execution
 tests/control/controlchan.t           Tests for ctlinnd failures in controlchan
@@ -1162,8 +1166,10 @@ tests/nnrpd/auth-ext-t.c              Tests for auth_external in nnrpd
 tests/nnrpd/auth-program.t.in         Reader authentication and process-title tests
 tests/nnrpd/auth-test.in              Helper program for external auth tests
 tests/nnrpd/backoff-init-t.c          Tests for posting backoff initialization
+tests/nnrpd/command-syntax.t.in       Reader command line syntax tests
 tests/nnrpd/path-host-t.c             Test bounded virtual-host Path matching
 tests/nnrpd/post-header-t.c           Tests for extra article header storage
+tests/nnrpd/post-syntax.t.in          Reader POST article syntax tests
 tests/nnrpd/protocol.t.in             Reader protocol regression tests
 tests/nnrpd/rate-t.c                  Tests for reader output rate limits
 tests/nnrpd/sasl-group-t.c            Tests for group permissions after SASL login
